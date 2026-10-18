@@ -142,4 +142,5 @@ UI dev with hot reload: `cd frontend; npm run dev` → http://localhost:5173 (pr
 - **Jobs reload the project** when they start, and story edits are blocked (409) while a job runs.
 - Keep code style: terse comments, `Graph`/`out` helpers, Pydantic models, no new frameworks without a reason.
 - **UI: always use shadcn/ui components** (`frontend/src/components/ui/`, add missing ones with `npx shadcn@latest add <name>`), styled with Tailwind and the theme tokens in `src/index.css`. Icons: lucide-react. Charts: the shadcn `chart` component. Don't hand-roll widgets or add global CSS for elements.
+- **Git:** local repo on `main`, no remote. `.gitignore` keeps out `projects/`, `data/` (OpenAI key), `logs/`, venvs, `node_modules`, `frontend/dist`. Commit each finished change with a clear message; `core.autocrlf=false` (files are LF).
 - After changing behaviour, run pytest, rebuild the UI if needed, and update `docs/PROJECT_OVERVIEW.md` (status) and `PLAN.md` (history/benchmarks).

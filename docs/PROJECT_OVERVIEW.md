@@ -57,15 +57,15 @@ flowchart TD
 | Video quality favourite | LTX-2.3 looks and sounds best to the user; now runs HQ (Q4 + x2 upscale, 576×1024) | Comparison 2026-10-18 |
 | ChatGPT | API key, not ChatGPT subscription; scripts only | Subscriptions don't include API access; encoders can't be swapped (see below) |
 | Hosting | Windows services via Servy; LAN only, no login | Phone testing on home Wi-Fi |
+| Series | Every new drama is a series; older standalone dramas can be **copied** into a series as EP 1 ("Turn into series") | 2026-10-19 |
+| UI kit | shadcn/ui + Tailwind; old hand-rolled UI files deleted; chart palette validated for dark mode + colour-blind readers | 2026-10-19 |
+| Version control | Local git repo (no remote); `projects/`, `data/`, `logs/`, build output ignored | 2026-10-19 |
 | Build mode | Ask "sub-agents or inline" before long tasks | User preference |
 
 **Why ChatGPT can't replace a video model's text encoder:** models like LTX (Gemma) and MiniMax-H3 (Qwen3-VL) read the encoder's *internal hidden states*, not text. Only the model's own encoder works there. ChatGPT can still write and polish the prompts.
 
 ## Open decisions (ask the user)
 
-- May the unused pre-shadcn files (`frontend/src/ProjectView.tsx`, `SettingsView.tsx`, `useJobs.ts`, `styles.css`) be deleted?
-- Should existing standalone dramas be convertible into a series (copy into a new series folder)? Currently listed under "Standalone dramas".
-- Theme chart colours are a bit light for dark mode / borderline for colour-blind readers (dataviz check); tune `--chart-*` in `index.css`?
 
 - Should **LTX-2.3 HQ** become the default video mode for new projects (instead of `wan5b`)?
 - Hostname `neowhite`: the user follows `docs/neowhite-hostname.md` (router reservation + rename + router DNS); the firewall rule for port 8000 is still needed.
