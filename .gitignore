@@ -12,7 +12,7 @@ __pycache__/
 
 # node / build output (frontend/dist is rebuilt with `npm run build`)
 node_modules/
-frontend/dist/
+frontend/dist*/
 *.tsbuildinfo
 
 # misc

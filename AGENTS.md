@@ -108,6 +108,12 @@ logs/                service logs (Servy)
 ## Commands
 
 ```powershell
+# deploy everything (tests -> UI build -> swap dist -> restart API -> verify -> git tag); asks for UAC itself
+deploy.cmd                          # or: deploy.cmd -Message "what changed"  (commits first)
+deploy.cmd -CheckOnly               # CI only, no restart, no admin (safe for agents to run)
+deploy.cmd -Rollback                # previous UI build back (frontend\dist.prev)
+#  log: logs\deploy\deploy_<ts>.log, history: logs\deploy\history.log
+
 # tests (backend venv)
 cd backend; .venv\Scripts\python.exe -m pytest -q
 
