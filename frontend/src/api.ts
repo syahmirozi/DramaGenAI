@@ -201,6 +201,9 @@ export const api = {
   uploadMusic: (id: string, file: File) => req<Project>("POST", `/api/projects/${id}/music`, upload(file)),
   removeMusic: (id: string) => req<Project>("DELETE", `/api/projects/${id}/music`),
   syncCharacters: (id: string) => req<Project>("POST", `/api/projects/${id}/sync-characters`),
+  /** Copy a standalone drama into a new series as EP 1 (original untouched); optionally queue `extend`. */
+  convertToSeries: (id: string, opts: { plan_more?: number } = {}) =>
+    req<SeriesDetail>("POST", `/api/projects/${id}/convert-to-series`, opts),
 
   // series
   seriesList: () => req<SeriesDetail[]>("GET", "/api/series"),

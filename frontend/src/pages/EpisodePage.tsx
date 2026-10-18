@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { LoaderCircle, Rocket, Save, ScrollText } from "lucide-react";
+import { Clapperboard, LoaderCircle, Rocket, Save, ScrollText } from "lucide-react";
 import { toast } from "sonner";
 import { api, Project, SeriesDetail, Stage, Story, VIDEO_MODES } from "@/api";
 import { JobBar } from "@/components/JobBar";
@@ -11,6 +11,7 @@ import { ScriptEditor } from "@/components/episode/ScriptEditor";
 import { StageBar } from "@/components/episode/StageBar";
 import { Storyboard } from "@/components/episode/Storyboard";
 import { allShots, EditFn, mergeMedia, RunOpts } from "@/components/episode/story";
+import { ConvertToSeriesDialog } from "@/components/series/ConvertToSeriesDialog";
 import { errText, modeLabel, toastError } from "@/components/series/shared";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -113,7 +114,13 @@ function EpisodeEditor({ pid }: { pid: string }) {
   return (
     <div className="space-y-4">
       <PageHeader title={draft?.title ?? "Writing script…"} description={draft?.logline ?? project.premise}
-        actions={<Button asChild size="sm" variant="outline"><a href={publishHref}><Rocket /> Publish…</a></Button>}>
+        actions={<>
+          {!project.series_id && project.story && (
+            <ConvertToSeriesDialog project={project}
+              trigger={<Button size="sm" variant="outline" disabled={busy}><Clapperboard /> Turn into series</Button>} />
+          )}
+          <Button asChild size="sm" variant="outline"><a href={publishHref}><Rocket /> Publish…</a></Button>
+        </>}>
         <EpisodeCrumbs project={project} series={series} />
       </PageHeader>
 

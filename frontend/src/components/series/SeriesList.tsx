@@ -72,7 +72,7 @@ export function SeriesList() {
         <div className="flex flex-wrap items-end justify-between gap-2">
           <div>
             <h2 className="text-lg font-semibold">Standalone dramas</h2>
-            <p className="text-sm text-muted-foreground">Single-episode projects</p>
+            <p className="text-sm text-muted-foreground">Single-episode projects · open one to turn it into a series</p>
           </div>
           <NewDramaDialog trigger={<Button variant="outline"><Plus /> New single drama</Button>} />
         </div>
