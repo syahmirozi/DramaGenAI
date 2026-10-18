@@ -156,7 +156,7 @@ export function DailyCharts({ data }: { data: DailyStat[] }) {
 }
 
 const qcConfig = {
-  ok: { label: "Passed", color: "var(--chart-3)" },
+  ok: { label: "Passed", color: "var(--chart-2)" },
   low: { label: "Below QC minimum", color: "var(--warning)" },
 } satisfies ChartConfig;
 

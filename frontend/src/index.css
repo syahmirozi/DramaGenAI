@@ -26,11 +26,12 @@
   --border: oklch(0.922 0 0);
   --input: oklch(0.922 0 0);
   --ring: oklch(0.63 0.2 4);
-  --chart-1: oklch(0.63 0.2 4);
-  --chart-2: oklch(0.7 0.14 230);
-  --chart-3: oklch(0.75 0.15 160);
-  --chart-4: oklch(0.8 0.15 80);
-  --chart-5: oklch(0.65 0.18 300);
+  /* categorical order: pink (brand), blue, amber, violet, teal — validated with the dataviz checker */
+  --chart-1: #d6286c;
+  --chart-2: #2a78d6;
+  --chart-3: #eda100;
+  --chart-4: #6250d6;
+  --chart-5: #1baf7a;
   --sidebar: oklch(0.985 0 0);
   --sidebar-foreground: oklch(0.145 0 0);
   --sidebar-primary: oklch(0.63 0.2 4);
@@ -62,11 +63,13 @@
   --border: oklch(1 0 0 / 10%);
   --input: oklch(1 0 0 / 14%);
   --ring: oklch(0.66 0.2 4);
-  --chart-1: oklch(0.68 0.2 4);
-  --chart-2: oklch(0.72 0.13 230);
-  --chart-3: oklch(0.76 0.14 160);
-  --chart-4: oklch(0.82 0.14 80);
-  --chart-5: oklch(0.7 0.16 300);
+  /* stepped for the dark card surface: L 0.48-0.67, adjacent CVD ΔE >= 17 (slots 1 and 5 look alike
+     to deuteranopes, so never pair them alone in one chart) */
+  --chart-1: #e14078;
+  --chart-2: #3987e5;
+  --chart-3: #c98500;
+  --chart-4: #9085e9;
+  --chart-5: #199e70;
   --sidebar: oklch(0.19 0.01 265);
   --sidebar-foreground: oklch(0.94 0.005 265);
   --sidebar-primary: oklch(0.66 0.2 4);
