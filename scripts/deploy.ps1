@@ -111,10 +111,22 @@ function Wait-Healthy($seconds = 90) {
     return $null
 }
 
-function Swap-Dist($from, $to) {
-    # $to (current dist) -> backup, $from -> dist
-    if (Test-Path $to) { Rename-Item $dist (Split-Path $to -Leaf) -ErrorAction Stop }
-    Rename-Item $from "dist" -ErrorAction Stop
+function Rename-Dir($path, $newName) {
+    # a just-stopped service can hold file handles for a few seconds: retry
+    for ($i = 1; $i -le 10; $i++) {
+        try { Rename-Item $path $newName -ErrorAction Stop; return }
+        catch { if ($i -eq 10) { throw }; Start-Sleep -Seconds 1 }
+    }
+}
+
+function Swap-Dist($newBuild, $backupName) {
+    # current dist -> backup, new build -> dist; undo the first move if the second fails
+    $backup = Join-Path $frontend $backupName
+    if (Test-Path $backup) { Remove-Item $backup -Recurse -Force -ErrorAction Stop }
+    $hadDist = Test-Path $dist
+    if ($hadDist) { Rename-Dir $dist $backupName }
+    try { Rename-Dir $newBuild "dist" }
+    catch { if ($hadDist) { Rename-Dir $backup "dist" }; throw }
 }
 
 # ---------- rollback ----------
@@ -123,10 +135,7 @@ if ($Rollback) {
     Step "Rollback: restore previous UI build"
     if (-not (Test-Path (Join-Path $distPrev "index.html"))) { Fail "no previous build at $distPrev" }
     Restart-Api
-    $failed = Join-Path $frontend "dist.rolledback"
-    if (Test-Path $failed) { Remove-Item $failed -Recurse -Force }
-    if (Test-Path $dist) { Rename-Item $dist "dist.rolledback" }
-    Rename-Item $distPrev "dist"
+    try { Swap-Dist $distPrev "dist.rolledback" } catch { Start-Api; Fail "could not restore the previous build: $_" }
     Start-Api
     if (-not (Wait-Healthy)) { Fail "API did not come back after rollback; check logs\api.err.log" }
     Ok "previous UI restored (the rolled-back build is in frontend\dist.rolledback)"
@@ -245,8 +254,7 @@ if ($CheckOnly) {
 
 Step "Deploy"
 Restart-Api
-if (Test-Path $distPrev) { Remove-Item $distPrev -Recurse -Force }
-try { Swap-Dist $distNew $distPrev } catch { Start-Api; Fail "could not swap the UI build: $_" }
+try { Swap-Dist $distNew "dist.prev" } catch { Start-Api; Fail "could not swap the UI build (live UI unchanged): $_" }
 Ok "UI build swapped in (previous one kept in frontend\dist.prev)"
 if ($RestartAll) {
     foreach ($s in "DramaGen-Ollama", "DramaGen-ComfyUI") {
@@ -280,10 +288,7 @@ if ($problems.Count -gt 0) {
     $problems | ForEach-Object { Write-Host "    FAIL $_" -ForegroundColor Red }
     Step "Rolling back the UI build"
     Restart-Api
-    $failed = Join-Path $frontend "dist.failed"
-    if (Test-Path $failed) { Remove-Item $failed -Recurse -Force }
-    Rename-Item $dist "dist.failed"
-    Rename-Item $distPrev "dist"
+    try { Swap-Dist $distPrev "dist.failed" } catch { Warn "could not restore the previous build: $_" }
     Start-Api
     if (Wait-Healthy) { Warn "previous UI restored; the failed build is in frontend\dist.failed" }
     Write-Host "Backend code on disk is the new version. See logs\api.err.log, fix, and deploy again."
