@@ -1,0 +1,21 @@
+# generated data, logs and secrets (data/settings.json holds the OpenAI key)
+projects/
+data/
+logs/
+*.log
+
+# python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+
+# node / build output (frontend/dist is rebuilt with `npm run build`)
+node_modules/
+frontend/dist/
+*.tsbuildinfo
+
+# misc
+*.tmp
+.DS_Store
+Thumbs.db

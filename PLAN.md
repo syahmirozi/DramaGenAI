@@ -1,0 +1,218 @@
+# DramaGenAI — Plan
+
+> Build history and benchmarks. Current status, roadmap and decisions: [docs/PROJECT_OVERVIEW.md](docs/PROJECT_OVERVIEW.md). Agent guide: [AGENTS.md](AGENTS.md) / [CLAUDE.md](CLAUDE.md).
+
+AI short-drama generator (vertical 9:16, ~30–90 s episodes), fully local.
+
+## 1. Environment snapshot (2026-10-18)
+
+| Component | Status | Note |
+|---|---|---|
+| GPU | RTX 3060 **12 GB** | Drives every model choice below |
+| Ollama | `qwen2.5:14b-instruct-q4_K_M`, `qwen2.5vl:7b` | Script writer + vision QC |
+| ComfyUI | v0.41.0, **no models, no custom nodes**, no own venv | Needs setup |
+| Python with torch | `D:\envs\AnomalyEnv` (torch 2.6 cu124) | Prefer a dedicated ComfyUI venv |
+| Node | v22.17 | Frontend + optional n8n via `npx` |
+| Docker | Installed, daemon stopped | Optional n8n host |
+| ffmpeg | **Not installed** | Required for assembly |
+
+## 2. Architecture
+
+```mermaid
+flowchart LR
+  UI[Web UI<br/>React + Vite] <-->|REST + WebSocket| API[Backend<br/>FastAPI + job queue]
+  API -->|script / shot list JSON| OL[Ollama<br/>qwen2.5:14b]
+  API -->|frame QC| VL[Ollama<br/>qwen2.5vl:7b]
+  API -->|workflow JSON via /prompt + WS| CU[ComfyUI :8188]
+  CU --> IMG[Character sheets<br/>+ keyframes]
+  CU --> VID[Image-to-video clips]
+  CU --> TTS[Voice lines]
+  API --> FF[ffmpeg assembly<br/>subs, BGM, 9:16]
+  API --> DB[(SQLite + /projects files)]
+  N8N[n8n optional] -.->|webhook trigger / publish| API
+```
+
+## 3. Generation pipeline
+
+```mermaid
+flowchart TD
+  A[Premise + genre + length] --> B[Ollama: story outline]
+  B --> C[Ollama: characters + scene/shot list JSON<br/>dialogue, camera, emotion, duration]
+  C --> D{User review/edit}
+  D --> E[Character reference sheets<br/>lock look per character]
+  E --> F[Keyframe per shot<br/>uses character refs]
+  F --> G[qwen2.5vl QC<br/>matches prompt? faces ok?]
+  G -->|fail| F
+  G -->|pass| H[Image-to-video per shot]
+  C --> I[TTS per dialogue line]
+  H --> J[ffmpeg: trim to line length,<br/>concat, subtitles, BGM, 1080x1920]
+  I --> J
+  J --> K[Final MP4 + per-shot regenerate]
+```
+
+Every stage is resumable and individually re-runnable from the UI (regenerate one shot without redoing the episode).
+
+## 4. Model choices for 12 GB VRAM
+
+| Stage | Option | Quality | Speed (3060, rough) | Notes |
+|---|---|---|---|---|
+| Keyframes | **SDXL (RealVis/Juggernaut) + IPAdapter FaceID** | Good | ~10–15 s/img | Fast, mature consistency tooling |
+| Keyframes | Flux Kontext / Flux dev GGUF Q4 | Better | ~60–90 s/img | Better prompt following, slower |
+| Video | **Wan 2.2 TI2V 5B (fp8)** | Good | ~4–8 min / 5 s clip | Best balance on 12 GB |
+| Video | Wan 2.x I2V 14B GGUF Q4 | Best | ~15–25 min / clip | Overnight batches only |
+| Video | LTX-Video distilled | OK | ~1 min / clip | Drafts / previews |
+| TTS | Kokoro-82M | Good | Real-time | English only |
+| TTS | F5-TTS (ComfyUI node) | Good + voice clone | Fast | Per-character voices |
+| TTS | MMS-TTS `zsm` | Basic | Fast | If Malay is needed |
+
+Bold = proposed default. Exact versions get re-checked at install time (models move fast).
+Ollama and ComfyUI share the GPU → backend unloads Ollama (`keep_alive: 0`) before ComfyUI jobs.
+
+## 5. n8n: where it fits
+
+| Approach | Pros | Cons |
+|---|---|---|
+| **Backend orchestrates, n8n optional** (proposed) | Simple, debuggable, works without n8n | Automations need code or n8n add-on |
+| n8n orchestrates everything | Visual workflow editing | Long GPU jobs, retries & file handling are awkward; UI still needs a backend |
+
+Optional n8n uses: scheduled batch generation, "premise list → episodes", auto-post finished videos.
+
+## 6. Project layout
+
+```
+DramaGenAI/
+  backend/            FastAPI app
+    pipeline/         script, images, video, tts, assemble stages
+    comfy/            ComfyUI client + workflow templates (API-format JSON)
+    prompts/          Ollama prompt templates
+  frontend/           React + Vite UI
+  workflows/          ComfyUI workflows (editable in ComfyUI)
+  n8n/                exported n8n workflows (optional)
+  projects/           generated episodes (gitignored)
+  scripts/            setup: models download, ComfyUI venv, ffmpeg
+```
+
+## 7. Build phases
+
+| # | Phase | Output |
+|---|---|---|
+| 0 | Setup | ComfyUI venv, custom nodes, models, ffmpeg; smoke test each |
+| 1 | Script engine | Ollama → validated JSON story/shot list, editable |
+| 2 | Visuals | Character sheets + keyframes via ComfyUI, VL QC loop |
+| 3 | Motion + voice | I2V clips + TTS per line |
+| 4 | Assembly | ffmpeg 9:16 MP4 with subtitles + BGM |
+| 5 | Web UI | Project wizard, storyboard editor, live progress, per-shot regen |
+| 6 | n8n (optional) | Webhook + batch/publish workflows |
+
+## 7a. Phase 0 results (2026-10-18) — done
+
+| Item | Result |
+|---|---|
+| ComfyUI venv | `D:\ComfyUI\venv` (Py 3.13, torch 2.11 cu128); start with `scripts/start_comfyui.ps1` |
+| Custom nodes | ComfyUI-Manager, IPAdapter_plus, VideoHelperSuite (FaceID skipped: no insightface needed) |
+| Models | `scripts/download_models.py` (uses machine `HF_TOKEN`) — RealVisXL 5, Animagine XL 4, IPAdapter Plus/Plus-Face + ViT-H, Wan 2.2 TI2V 5B + VAE + UMT5 fp8 |
+| Backend venv | `backend\.venv` (Py **3.10** — spaCy has no 3.13 wheels), Kokoro on CPU |
+| ffmpeg | winget `Gyan.FFmpeg` |
+| Ollama JSON | qwen2.5:14b, ~13 s for a short JSON reply |
+| SDXL keyframe | 768×1344, 25 steps: **84 s** incl. first model load |
+| Wan 2.2 I2V | 704×1280, 49 frames (2 s): **490 s** — too slow for 5 s shots |
+| Kokoro TTS | ~3 s lines, near-instant |
+
+Phase 3 must cut video time: test 480×832 + upscale, fewer steps, and a speed LoRA if one exists for TI2V 5B; LTX as draft mode.
+
+## 7b. Phase 1 results (2026-10-18) — done
+
+```mermaid
+flowchart LR
+  P[Premise] --> O[Outline call<br/>characters + 6-10 beats]
+  O --> C1{checks}
+  C1 -->|issues fed back, max 3| O
+  C1 --> S[Shot-list call<br/>follows beats]
+  S --> C2{checks}
+  C2 -->|issues fed back, max 3| S
+  C2 --> B[build_story<br/>ids, voices, durations,<br/>named chars added]
+  B --> F[fit_to_target] --> J[(project.json)]
+```
+
+| Item | Detail |
+|---|---|
+| Code | `backend/app/` — `schemas.py`, `storage.py`, `ollama_client.py`, `pipeline/script.py`, `jobs.py`, `main.py`, `cli.py`, `prompts/*.md` |
+| Checks | 2-4 chars, every character in a beat, 2-4 scenes, shot count, real `motion`, rich `visual`, valid speakers |
+| API | `GET/POST /api/projects`, `GET /api/projects/{id}`, `PUT …/story` (user edits), `POST …/script` (job), `GET /api/jobs[/{id}]`, `WS /ws/jobs`, `GET /api/health` |
+| Jobs | Single worker (GPU is shared); 409 if the project already has a job running |
+| Tests | `backend/tests` — 11 passing (fake LLM) |
+| Real run | 60 s script in ~1.5–4 min (retries included), ~60 s total |
+| Run | `cd backend; .venv\Scripts\uvicorn app.main:app --port 8000` or `python -m app.cli "premise" --seconds 60` |
+
+Known limits: qwen2.5:14b writes serviceable but plain drama; `motion` sometimes lacks a camera move. Users can edit in the UI (Phase 5).
+
+## 7c. Phases 2–5 results (2026-10-18) — done
+
+```mermaid
+flowchart LR
+  S[Script] --> V[Voices<br/>Kokoro CPU]
+  S --> P[Portraits<br/>SDXL]
+  P --> K[Keyframes<br/>SDXL + IPAdapter face,<br/>masks per person]
+  K --> Q{qwen2.5vl QC<br/>score < 6?}
+  Q -->|retry ≤2, keep best| K
+  Q --> M{video mode}
+  M -->|wan| C[Wan 2.2 clips<br/>≤3 s, 480x864]
+  M -->|kenburns| A
+  C --> A[ffmpeg: 1080x1920,<br/>voices, subtitles, music]
+  V --> A
+```
+
+| Item | Detail |
+|---|---|
+| New code | `comfy_client.py`, `workflows.py`, `pipeline/{visuals,voice,motion,assemble,runner,common}.py`, `frontend/` (React + Vite) |
+| Wan benchmark (2 s clip) | 704×1280 fp16 20 st **490 s** → 480×864 fp16 20 st 223 s → fp8 20 st 180 s → **fp8 12 st 100 s** (default; similar quality) |
+| GPU sharing | ComfyUI models freed before Ollama calls; Ollama unloaded before ComfyUI work |
+| Real run, 30 s drama, pan/zoom mode | **~22 min** end to end (script 4 min, 12 keyframes + QC + retries, voices, MP4 38.5 s) |
+| Wan mode | ~3 min per shot → a 12-shot episode adds ~40 min |
+| UI | Project list, new-drama form, pipeline buttons with live progress + cancel, storyboard (edit visual/motion/lines, per-shot ↻ image/clip/voice), script view, characters (edit look/voice, ↻ portrait), output player, music upload |
+| Tests | 17 passing, incl. a real ffmpeg assembly |
+| Run | `scripts\start_all.ps1` → http://127.0.0.1:8000 |
+
+Known limits:
+- Two-person shots sometimes blend faces (IPAdapter masks help but aren't perfect).
+- The QC model is lenient and sometimes says "collage" for side-by-side compositions.
+- No music generation: upload a track per project.
+- Final length runs over the target when voice lines are longer than estimated (30 s target → 38.5 s).
+
+## 7d. Video models, phone access, ChatGPT option (2026-10-18)
+
+| Mode | Model / files | 4 s clip on RTX 3060 + 16 GB RAM | Notes |
+|---|---|---|---|
+| `kenburns` | ffmpeg pan/zoom | seconds | No AI motion |
+| `wan5b` | Wan 2.2 TI2V 5B fp8, 12 steps, 480×864@24 | ~4 min (capped at 3 s) | Lots of motion, identity drifts |
+| `wan14b` | Wan 2.2 I2V A14B GGUF Q4_K_S ×2 + Lightning 4-step LoRAs, 480×864@16 | ~8 min | Best action + face consistency; partially offloaded to RAM |
+| `ltx23` | LTX-2.3 distilled **Q4_K_M** GGUF + Gemma-3 12B Q4 GGUF; stage 1 at 288×512 (8 steps) → x2 latent upscale → stage 2 refine (3 steps) = **576×1024@24** | ~6.5–7.7 min | Sharpest, with sound (not yet mixed into the final cut). Old Q3 single-stage (480×864) took ~5.5 min |
+
+- Compare page: `python -m app.compare <project> --shots s05,s06,s12 --seconds 4` → `/files/<project>/compare/index.html`.
+- Downloads: `scripts/download_models.py wan14b ltx23` (retries; Xet disabled because transfers stalled here).
+- Character motion research: best next step for dialogue is **InfiniteTalk** (Kijai WanVideoWrapper, lip-sync from our WAVs); **Wan 2.2 Animate** for pose-driven action.
+- Phone UI + LAN: backend on 0.0.0.0:8000; firewall rule and hostname guide in `docs/neowhite-hostname.md`.
+- Script writer: Settings → local Ollama or OpenAI API key (ChatGPT models).
+- Windows services: `scripts/install_services.ps1` (Servy, run as admin).
+
+## 7e. Series, Analytics, Publish + shadcn UI (2026-10-19)
+
+Built with 4 parallel sub-agents against a shared contract (schemas, storage, metrics, typed `api.ts` written first).
+
+- **Series:** `projects/<sid>/series.json` (title, logline, synopsis, storyline = per-episode plan, characters, cover) + `episodes/epNN/` (project id `<sid>-epNN`, a normal Project). Bible written by the LLM in one call (≤12 episodes) or chunks of 8; `extend` adds more. Episode scripts get the bible, a recap of earlier episodes, this episode's plan and the next one (setup only); characters and voices come from the series, portraits are generated at series level and copied in. Cover: SDXL 768×1344 + up to 2 lead face refs, or upload.
+- **Analytics:** `data/metrics.jsonl` (job records + per-step model/seconds from every stage), backfilled with `compare/results.json` benchmarks. Endpoints for summary, events, models, inventory, system (VRAM/RAM, Ollama loaded models), service logs (tail, search, secrets redacted).
+- **Publish:** per-episode readiness checks, metadata (title/caption/hashtags), trim, intro card (cover + "EP n") and outro card → `publish/<ts>.mp4`; SRT export; series package zip; cleanup moves unreferenced files to `.trash/` (restore / empty).
+- **UI:** Tailwind v4 + shadcn/ui (dark, pink primary), bottom dock (Series · Analytics · Publish · Settings), hash routes, Analytics/Publish lazy-loaded. Old `ProjectView.tsx`, `SettingsView.tsx`, `useJobs.ts`, `styles.css` are unused.
+- Live smoke (qwen2.5:14b): bible for 6 episodes 117 s (1 attempt); episode outline 28–55 s; shot list 258–358 s (3 attempts, same as standalone, `shots.md` unchanged).
+- Clip benchmarks now visible in Analytics: wan5b 242 s, ltx23_q3 328 s, ltx23 426 s, wan14b 488 s per clip.
+- Tests: 63 passing (series 15, insights 9, publish 9).
+
+## 8. Decisions
+
+| Topic | Decision |
+|---|---|
+| Dialogue language | English (Kokoro default, F5-TTS for cloned voices) |
+| Visual style | Selectable per project: realistic (SDXL realistic checkpoint) or anime (SDXL anime checkpoint) |
+| Video default | Wan 2.2 TI2V 5B; LTX kept as optional "draft" mode later |
+| n8n | Phase 6, optional |
+| Build mode | Inline |

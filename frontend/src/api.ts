@@ -1,0 +1,272 @@
+// Typed client for the DramaGenAI API. Mirrors backend/app/schemas.py and the routers.
+
+export type Style = "realistic" | "anime";
+export type VideoMode = "kenburns" | "wan5b" | "wan14b" | "ltx23";
+
+export const VIDEO_MODES: { value: VideoMode; label: string; hint: string }[] = [
+  { value: "kenburns", label: "Pan/zoom", hint: "fastest, no AI motion" },
+  { value: "wan5b", label: "Wan 2.2 5B", hint: "AI motion, ~4 min/shot" },
+  { value: "wan14b", label: "Wan 2.2 14B", hint: "best motion, ~8 min/shot" },
+  { value: "ltx23", label: "LTX-2.3", hint: "AI motion + sound, ~7 min/shot" },
+];
+
+export const GENRES = ["romance", "revenge", "CEO romance", "family drama", "werewolf romance", "thriller", "comedy", "fantasy"];
+
+export const VOICES = ["af_heart", "af_bella", "af_nicole", "af_sarah", "af_sky", "bf_emma",
+  "am_michael", "am_adam", "am_fenrir", "am_puck", "bm_george", "bm_lewis"];
+
+// ---------- story / project ----------
+
+export interface Character {
+  id: string; name: string; gender: "female" | "male"; age: number; role: string;
+  personality: string; appearance: string; wardrobe: string; voice: string;
+  portrait?: string | null; portrait_seed?: number | null; introduced_in?: number | null;
+}
+export interface Line { character_id: string; text: string; emotion: string; audio?: string | null; audio_s?: number | null }
+export interface Shot {
+  id: string; shot_type: string; characters: string[]; visual: string; motion: string;
+  dialogue: Line[]; duration_s: number; keyframe?: string | null; keyframe_seed?: number | null;
+  qc_score?: number | null; qc_notes?: string | null; clip?: string | null; clip_seed?: number | null; clip_model?: string | null;
+}
+export interface Scene { id: string; location: string; time_of_day: string; mood: string; shots: Shot[] }
+export interface Story {
+  title: string; logline: string; synopsis: string; hook: string; twist: string; cliffhanger: string;
+  beats: string[]; characters: Character[]; scenes: Scene[];
+}
+export interface PublishMeta {
+  title: string; caption: string; hashtags: string[]; source?: string | null;
+  trim_start: number; trim_end: number; intro_card: boolean; outro_card: boolean; outro_text: string;
+  thumbnail?: string | null; final?: string | null; ready: boolean;
+}
+export interface Project {
+  id: string; premise: string; genre: string; style: Style; target_seconds: number; video_mode: VideoMode;
+  created_at: string; updated_at: string; story?: Story | null; music?: string | null; output?: string | null;
+  series_id?: string | null; episode_number?: number | null; publish: PublishMeta;
+}
+export interface ProjectCreate { premise: string; genre: string; style: Style; target_seconds: number; video_mode: VideoMode }
+
+// ---------- series ----------
+
+export interface EpisodePlan { number: number; title: string; synopsis: string; cliffhanger: string }
+export interface SeriesCreate {
+  premise: string; genre: string; style: Style; episode_count: number; episode_seconds: number; video_mode: VideoMode;
+}
+export interface Series extends SeriesCreate {
+  id: string; created_at: string; updated_at: string;
+  title?: string | null; logline: string; synopsis: string;
+  characters: Character[]; storyline: EpisodePlan[];
+  cover?: string | null; cover_seed?: number | null; cover_prompt?: string | null;
+}
+export interface EpisodeSummary {
+  id: string; number: number; title: string; video_mode: VideoMode; has_script: boolean;
+  shots: number; keyframes: number; clips: number; voices: number; duration_s: number;
+  output?: string | null; publish_final?: string | null; ready: boolean; updated_at: string;
+}
+export interface SeriesDetail extends Series { episodes: EpisodeSummary[] }
+export type SeriesUpdate = Partial<Pick<Series,
+  "title" | "logline" | "synopsis" | "genre" | "style" | "episode_count" | "episode_seconds" | "video_mode" |
+  "characters" | "storyline" | "cover" | "cover_prompt">>;
+export type SeriesStage = "outline" | "portraits" | "cover" | "extend";
+export interface SeriesRunRequest {
+  char_ids?: string[];        // portraits: only these characters
+  prompt?: string;            // cover: custom prompt (default: built from the bible)
+  use_characters?: boolean;   // cover: feed lead portraits through IPAdapter
+  count?: number;             // extend: how many episode plans to add
+}
+export interface EpisodeCreate { number?: number; video_mode?: VideoMode; target_seconds?: number }
+
+// ---------- jobs ----------
+
+export type JobStatus = "queued" | "running" | "done" | "error" | "cancelled";
+export interface Job {
+  id: string; project_id: string; kind: string; status: JobStatus;
+  message: string; progress: number; error?: string | null; created_at: string;
+}
+export type Stage = "script" | "portraits" | "keyframes" | "voices" | "clips" | "assemble" | "all";
+
+// ---------- settings ----------
+
+export interface Settings {
+  script_provider: "ollama" | "openai"; openai_model: string; openai_base_url: string;
+  openai_key_set: boolean; openai_key_hint?: string | null; openai_key_from_env: boolean;
+}
+export type SettingsUpdate = Partial<Pick<Settings, "script_provider" | "openai_model" | "openai_base_url">> & {
+  openai_api_key?: string;
+};
+export interface Health { ollama: boolean; comfyui: boolean; script_provider?: string }
+
+// ---------- analytics ----------
+
+export interface MetricRecord {
+  ts: string; type: "job" | "step"; job_id?: string | null; project_id?: string | null;
+  // job
+  kind?: string; status?: JobStatus; queued_s?: number; run_s?: number; error?: string | null;
+  // step
+  stage?: string; model?: string; seconds?: number; item?: string | null; ok?: boolean;
+  [extra: string]: unknown;
+}
+export interface StageStat { stage: string; count: number; seconds: number; avg_s: number }
+export interface ModelStat { model: string; stage: string; count: number; seconds: number; avg_s: number }
+export interface DailyStat { date: string; jobs: number; errors: number; run_s: number }
+export interface ProjectStat {
+  project_id: string; series_id?: string | null; episode_number?: number | null; title: string;
+  run_s: number; steps: number; jobs: number; models: string[]; last_ts?: string | null;
+}
+export interface AnalyticsSummary {
+  totals: { jobs: number; done: number; error: number; cancelled: number; run_s: number; steps: number };
+  by_stage: StageStat[]; by_model: ModelStat[]; daily: DailyStat[]; projects: ProjectStat[];
+  qc: { score: number; count: number }[];
+  recent_jobs: MetricRecord[]; errors: MetricRecord[];
+}
+export interface ModelsInfo {
+  script: { provider: string; model: string }; vision: string;
+  image: { style: string; checkpoint: string }[];
+  video: { key: string; label: string; fps: number; max_s: number }[];
+  tts: { engine: string; voices: string[] };
+}
+export interface InventoryRow {
+  project_id: string; series_id?: string | null; episode_number?: number | null; title: string;
+  video_mode: VideoMode; shots: number; keyframes: number; clips_by_model: Record<string, number>;
+  voices: number; outputs: number; qc_avg?: number | null; duration_s: number; disk_bytes: number;
+}
+export interface SystemStatus {
+  comfyui: { ok: boolean; device?: string; vram_total?: number; vram_free?: number; ram_total?: number; ram_free?: number };
+  ollama: { ok: boolean; loaded: { name: string; size_vram: number }[] };
+  disk: { projects_bytes: number; free_bytes: number };
+  queue: { running?: Job | null; queued: number };
+}
+export interface LogFile { name: string; size: number; modified: string }
+
+// ---------- publish / cleanup ----------
+
+export type CheckStatus = "ok" | "warn" | "fail";
+export interface Check { key: string; label: string; status: CheckStatus; detail?: string | null }
+export interface MediaFile { path: string; size: number; modified: string; duration_s?: number | null }
+export interface PublishEpisode {
+  project: Project; checks: Check[]; outputs: MediaFile[]; finals: MediaFile[];
+  thumbnails: string[];   // candidate thumbnail paths relative to the project folder (keyframes etc.)
+}
+export interface PublishSeries { series: SeriesDetail; episodes: PublishEpisode[]; packages: MediaFile[] }
+export type CleanupKind = "project" | "series";
+export interface CleanupFile { path: string; size: number; referenced: boolean }
+export interface CleanupGroup { category: string; files: CleanupFile[]; bytes: number; unused_bytes: number }
+export interface CleanupReport {
+  groups: CleanupGroup[]; total_bytes: number; unused_bytes: number; trash_bytes: number;
+  moved?: number;                          // POST cleanup: files moved to .trash
+  restored?: number; conflicts?: number;   // restore: files moved back / skipped because the path exists again
+}
+
+// ---------- client ----------
+
+async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
+  const r = await fetch(url, {
+    method,
+    headers: body instanceof FormData || body === undefined ? undefined : { "Content-Type": "application/json" },
+    body: body instanceof FormData ? body : body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (!r.ok) {
+    let msg = r.statusText;
+    try { msg = (await r.json()).detail ?? msg; } catch { /* not json */ }
+    throw new Error(typeof msg === "string" ? msg : JSON.stringify(msg));
+  }
+  return r.json();
+}
+
+const qs = (params: Record<string, string | number | undefined | null>) => {
+  const p = Object.entries(params).filter(([, v]) => v != null && v !== "") as [string, string | number][];
+  return p.length ? "?" + new URLSearchParams(p.map(([k, v]) => [k, String(v)])).toString() : "";
+};
+
+const upload = (file: File) => {
+  const fd = new FormData();
+  fd.append("file", file);
+  return fd;
+};
+
+export const api = {
+  health: () => req<Health>("GET", "/api/health"),
+  settings_get: () => req<Settings>("GET", "/api/settings"),
+  settings_put: (data: SettingsUpdate) => req<Settings>("PUT", "/api/settings", data),
+  testOpenAI: () => req<{ ok: boolean; models: string[]; model_available: boolean }>("POST", "/api/settings/openai/test"),
+
+  // standalone dramas + episodes (an episode is a Project with series_id)
+  projects: () => req<Project[]>("GET", "/api/projects"),
+  project: (id: string) => req<Project>("GET", `/api/projects/${id}`),
+  create: (data: ProjectCreate) => req<Project>("POST", "/api/projects", data),
+  settings: (id: string, data: Partial<Pick<Project, "style" | "video_mode" | "target_seconds">>) =>
+    req<Project>("PATCH", `/api/projects/${id}`, data),
+  saveStory: (id: string, story: Story) => req<Project>("PUT", `/api/projects/${id}/story`, story),
+  run: (id: string, stage: Stage, opts: { shot_ids?: string[]; char_ids?: string[]; qc?: boolean } = {}) =>
+    req<Job>("POST", `/api/projects/${id}/run/${stage}`, opts),
+  uploadMusic: (id: string, file: File) => req<Project>("POST", `/api/projects/${id}/music`, upload(file)),
+  removeMusic: (id: string) => req<Project>("DELETE", `/api/projects/${id}/music`),
+  syncCharacters: (id: string) => req<Project>("POST", `/api/projects/${id}/sync-characters`),
+
+  // series
+  seriesList: () => req<SeriesDetail[]>("GET", "/api/series"),
+  series: (sid: string) => req<SeriesDetail>("GET", `/api/series/${sid}`),
+  createSeries: (data: SeriesCreate) => req<Series>("POST", "/api/series", data),
+  updateSeries: (sid: string, data: SeriesUpdate) => req<SeriesDetail>("PUT", `/api/series/${sid}`, data),
+  runSeries: (sid: string, stage: SeriesStage, opts: SeriesRunRequest = {}) =>
+    req<Job>("POST", `/api/series/${sid}/run/${stage}`, opts),
+  uploadCover: (sid: string, file: File) => req<SeriesDetail>("POST", `/api/series/${sid}/cover`, upload(file)),
+  covers: (sid: string) => req<string[]>("GET", `/api/series/${sid}/covers`),
+  createEpisode: (sid: string, data: EpisodeCreate = {}) => req<Project>("POST", `/api/series/${sid}/episodes`, data),
+
+  // jobs
+  jobs: (projectId?: string) => req<Job[]>("GET", `/api/jobs${qs({ project_id: projectId })}`),
+  cancel: (jobId: string) => req<Job>("POST", `/api/jobs/${jobId}/cancel`),
+
+  // analytics
+  analytics: (f: { series_id?: string; project_id?: string; days?: number } = {}) =>
+    req<AnalyticsSummary>("GET", `/api/analytics/summary${qs(f)}`),
+  events: (f: { limit?: number; type?: "job" | "step"; project_id?: string } = {}) =>
+    req<MetricRecord[]>("GET", `/api/analytics/events${qs(f)}`),
+  models: () => req<ModelsInfo>("GET", "/api/analytics/models"),
+  inventory: () => req<InventoryRow[]>("GET", "/api/analytics/inventory"),
+  system: () => req<SystemStatus>("GET", "/api/system"),
+  logs: () => req<LogFile[]>("GET", "/api/logs"),
+  log: (name: string, f: { lines?: number; q?: string } = {}) =>
+    req<{ name: string; lines: string[] }>("GET", `/api/logs/${encodeURIComponent(name)}${qs(f)}`),
+
+  // publish
+  publishSeries: (sid: string) => req<PublishSeries>("GET", `/api/publish/series/${sid}`),
+  publishProject: (pid: string) => req<PublishEpisode>("GET", `/api/publish/projects/${pid}`),
+  savePublish: (pid: string, meta: PublishMeta) => req<Project>("PUT", `/api/projects/${pid}/publish`, meta),
+  renderPublish: (pid: string) => req<Job>("POST", `/api/projects/${pid}/publish/render`),
+  buildPackage: (sid: string) => req<Job>("POST", `/api/publish/series/${sid}/package`),
+  srtUrl: (pid: string) => `/api/projects/${pid}/subtitles.srt`,
+
+  // cleanup (generated files only; moves to .trash first, emptying trash is permanent)
+  cleanupReport: (kind: CleanupKind, id: string) => req<CleanupReport>("GET", `/api/cleanup/${kind}/${id}`),
+  cleanup: (kind: CleanupKind, id: string, body: { categories?: string[]; paths?: string[] }) =>
+    req<CleanupReport>("POST", `/api/cleanup/${kind}/${id}`, body),
+  restoreTrash: (kind: CleanupKind, id: string) => req<CleanupReport>("POST", `/api/cleanup/${kind}/${id}/trash/restore`),
+  emptyTrash: (kind: CleanupKind, id: string) => req<CleanupReport>("DELETE", `/api/cleanup/${kind}/${id}/trash`),
+};
+
+// ---------- files ----------
+
+const EPISODE_ID = /^([a-z0-9]{10})-ep(\d{2,3})$/;
+
+/** Folder of a project relative to /files (mirrors storage.project_dir). */
+export function projectDir(projectId: string): string {
+  const m = EPISODE_ID.exec(projectId);
+  return m ? `${m[1]}/episodes/ep${String(+m[2]).padStart(2, "0")}` : projectId;
+}
+
+/** URL of a file stored in a project (standalone drama or episode). */
+export const fileUrl = (projectId: string, rel?: string | null) =>
+  rel ? `/files/${projectDir(projectId)}/${rel}` : undefined;
+
+/** URL of a file stored in a series folder (cover, series portraits, packages). */
+export const seriesFileUrl = (seriesId: string, rel?: string | null) =>
+  rel ? `/files/${seriesId}/${rel}` : undefined;
+
+export const seriesOfProject = (projectId: string) => EPISODE_ID.exec(projectId)?.[1] ?? null;
+
+export const fmtBytes = (n: number) =>
+  n < 1024 ? `${n} B` : n < 1024 ** 2 ? `${(n / 1024).toFixed(0)} KB` : n < 1024 ** 3 ? `${(n / 1024 ** 2).toFixed(1)} MB` : `${(n / 1024 ** 3).toFixed(2)} GB`;
+
+export const fmtSeconds = (s: number) =>
+  s < 60 ? `${s.toFixed(0)}s` : s < 3600 ? `${Math.floor(s / 60)}m ${Math.round(s % 60)}s` : `${Math.floor(s / 3600)}h ${Math.round((s % 3600) / 60)}m`;

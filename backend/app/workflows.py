@@ -1,0 +1,286 @@
+"""ComfyUI workflows (API format) built in code so prompts, refs and sizes can vary per shot."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from . import config
+
+
+class Graph:
+    def __init__(self) -> None:
+        self.nodes: dict[str, dict] = {}
+
+    def add(self, cls: str, **inputs) -> str:
+        nid = str(len(self.nodes) + 1)
+        self.nodes[nid] = {"class_type": cls, "inputs": inputs}
+        return nid
+
+
+def out(nid: str, idx: int = 0) -> list:
+    return [nid, idx]
+
+
+@dataclass(frozen=True)
+class StylePreset:
+    checkpoint: str
+    prefix: str
+    suffix: str
+    negative: str
+    sampler: str
+    scheduler: str
+    steps: int = 28
+    cfg: float = 5.0
+
+
+STYLES = {
+    "realistic": StylePreset(
+        checkpoint="RealVisXL_V5.0_fp16.safetensors",
+        prefix="cinematic film still, photorealistic, ",
+        suffix=", dramatic cinematic lighting, shallow depth of field, 35mm film grain, highly detailed skin",
+        negative="cartoon, anime, illustration, 3d render, painting, deformed, disfigured, blurry, lowres, "
+                 "bad hands, extra fingers, extra limbs, watermark, text, logo, split screen, collage",
+        sampler="dpmpp_2m_sde", scheduler="karras"),
+    "anime": StylePreset(
+        checkpoint="animagine-xl-4.0-opt.safetensors",
+        prefix="anime screenshot, ",
+        suffix=", detailed background, cinematic lighting, masterpiece, high score, great score, absurdres",
+        negative="lowres, bad anatomy, bad hands, extra digits, cropped, worst quality, low quality, low score, "
+                 "bad score, average score, signature, watermark, username, blurry, text, photo, 3d",
+        sampler="euler_ancestral", scheduler="normal"),
+}
+
+KEYFRAME_W, KEYFRAME_H = 768, 1344      # SDXL 9:16-ish bucket
+PORTRAIT_W, PORTRAIT_H = 832, 1216
+
+
+def _sdxl_base(g: Graph, style: StylePreset, prompt: str, negative: str):
+    ckpt = g.add("CheckpointLoaderSimple", ckpt_name=style.checkpoint)
+    pos = g.add("CLIPTextEncode", clip=out(ckpt, 1), text=style.prefix + prompt + style.suffix)
+    neg = g.add("CLIPTextEncode", clip=out(ckpt, 1), text=style.negative + (", " + negative if negative else ""))
+    return ckpt, pos, neg
+
+
+def _sample_and_save(g: Graph, style: StylePreset, model, pos, neg, vae, w, h, seed, prefix) -> None:
+    latent = g.add("EmptyLatentImage", width=w, height=h, batch_size=1)
+    ks = g.add("KSampler", model=model, positive=out(pos), negative=out(neg), latent_image=out(latent),
+               seed=seed, steps=style.steps, cfg=style.cfg, sampler_name=style.sampler,
+               scheduler=style.scheduler, denoise=1.0)
+    img = g.add("VAEDecode", samples=out(ks), vae=vae)
+    g.add("SaveImage", images=out(img), filename_prefix=prefix)
+
+
+def portrait(style_name: str, prompt: str, seed: int, prefix: str) -> dict:
+    """Character reference: single person, front-facing, plain background (feeds IPAdapter)."""
+    style = STYLES[style_name]
+    g = Graph()
+    ckpt, pos, neg = _sdxl_base(g, style, prompt, "multiple people, crowd, busy background, hands on face")
+    _sample_and_save(g, style, out(ckpt, 0), pos, neg, out(ckpt, 2), PORTRAIT_W, PORTRAIT_H, seed, prefix)
+    return g.nodes
+
+
+def _face_refs(g: Graph, model: list, refs: list[str], w: int, h: int, weight: float, end_at: float = 0.85) -> list:
+    """IPAdapter Plus-Face per ref. One ref: whole frame. Several: vertical strip attention masks
+    (left -> right) so faces don't blend."""
+    if not refs:
+        return model
+    ipa = g.add("IPAdapterModelLoader", ipadapter_file="ip-adapter-plus-face_sdxl_vit-h.safetensors")
+    clipv = g.add("CLIPVisionLoader", clip_name="CLIP-ViT-H-14-laion2B-s32B-b79K.safetensors")
+    n = len(refs)
+    strip = w // n
+    for i, ref in enumerate(refs):
+        img = g.add("LoadImage", image=ref)
+        extra = {}
+        if n > 1:
+            blank = g.add("SolidMask", value=0.0, width=w, height=h)
+            band = g.add("SolidMask", value=1.0, width=strip, height=h)
+            extra["attn_mask"] = out(g.add("MaskComposite", destination=out(blank), source=out(band),
+                                           x=i * strip, y=0, operation="add"))
+        model = out(g.add("IPAdapterAdvanced", model=model, ipadapter=out(ipa), image=out(img),
+                          clip_vision=out(clipv), weight=weight if n == 1 else weight * 0.9,
+                          weight_type="linear", combine_embeds="concat", start_at=0.0, end_at=end_at,
+                          embeds_scaling="V only", **extra))
+    return model
+
+
+def keyframe(style_name: str, prompt: str, seed: int, prefix: str, refs: list[str],
+             ref_weight: float = 0.6) -> dict:
+    """Shot keyframe. `refs` are uploaded portrait names, ordered left -> right in frame.
+
+    One ref: face IPAdapter over the whole frame. Several: each ref gets a vertical strip
+    attention mask so faces don't blend (the prompt says who stands where).
+    """
+    style = STYLES[style_name]
+    g = Graph()
+    ckpt, pos, neg = _sdxl_base(g, style, prompt, "")
+    model = _face_refs(g, out(ckpt, 0), refs, KEYFRAME_W, KEYFRAME_H, ref_weight)
+    _sample_and_save(g, style, model, pos, neg, out(ckpt, 2), KEYFRAME_W, KEYFRAME_H, seed, prefix)
+    return g.nodes
+
+
+COVER_W, COVER_H = 768, 1344            # vertical poster, same SDXL bucket as keyframes
+COVER_NEGATIVE = ("text, letters, words, title, typography, caption, logo, watermark, signature, "
+                  "border, frame, poster text, credits, split screen, collage, multiple panels")
+
+
+def cover(style_name: str, prompt: str, seed: int, prefix: str, refs: list[str],
+          ref_weight: float = 0.5) -> dict:
+    """Series cover key art (no lettering; the UI overlays the title). `refs`: up to 2 lead portraits,
+    left -> right, wired like keyframes but lighter so the composition stays poster-like."""
+    style = STYLES[style_name]
+    g = Graph()
+    ckpt, pos, neg = _sdxl_base(g, style, prompt, COVER_NEGATIVE)
+    model = _face_refs(g, out(ckpt, 0), refs[:2], COVER_W, COVER_H, ref_weight, end_at=0.8)
+    _sample_and_save(g, style, model, pos, neg, out(ckpt, 2), COVER_W, COVER_H, seed, prefix)
+    return g.nodes
+
+
+WAN14B_HIGH = "Wan2.2-I2V-A14B-HighNoise-Q4_K_S.gguf"
+WAN14B_LOW = "Wan2.2-I2V-A14B-LowNoise-Q4_K_S.gguf"
+WAN14B_LORA_HIGH = "wan2.2_i2v_lightx2v_4steps_lora_v1_high_noise.safetensors"
+WAN14B_LORA_LOW = "wan2.2_i2v_lightx2v_4steps_lora_v1_low_noise.safetensors"
+
+
+def wan14b_i2v(image: str, prompt: str, negative: str, seed: int, frames: int, prefix: str,
+               width: int = 480, height: int = 864, steps: int = 4) -> dict:
+    """Wan 2.2 I2V A14B (GGUF high/low-noise experts) with 4-step Lightning LoRAs, as the official template."""
+    g = Graph()
+    clip = g.add("CLIPLoader", clip_name="umt5_xxl_fp8_e4m3fn_scaled.safetensors", type="wan", device="default")
+    vae = g.add("VAELoader", vae_name="wan_2.1_vae.safetensors")
+    pos = g.add("CLIPTextEncode", clip=out(clip), text=prompt)
+    neg = g.add("CLIPTextEncode", clip=out(clip), text=negative)
+    img = g.add("LoadImage", image=image)
+    i2v = g.add("WanImageToVideo", positive=out(pos), negative=out(neg), vae=out(vae), start_image=out(img),
+                width=width, height=height, length=frames, batch_size=1)
+    models = []
+    for unet, lora in ((WAN14B_HIGH, WAN14B_LORA_HIGH), (WAN14B_LOW, WAN14B_LORA_LOW)):
+        m = g.add("UnetLoaderGGUF", unet_name=unet)
+        m = g.add("LoraLoaderModelOnly", model=out(m), lora_name=lora, strength_model=1.0)
+        models.append(g.add("ModelSamplingSD3", model=out(m), shift=5.0))
+    half = steps // 2
+    high = g.add("KSamplerAdvanced", model=out(models[0]), add_noise="enable", noise_seed=seed, steps=steps, cfg=1.0,
+                 sampler_name="euler", scheduler="simple", positive=out(i2v, 0), negative=out(i2v, 1),
+                 latent_image=out(i2v, 2), start_at_step=0, end_at_step=half, return_with_leftover_noise="enable")
+    low = g.add("KSamplerAdvanced", model=out(models[1]), add_noise="disable", noise_seed=seed, steps=steps, cfg=1.0,
+                sampler_name="euler", scheduler="simple", positive=out(i2v, 0), negative=out(i2v, 1),
+                latent_image=out(high), start_at_step=half, end_at_step=10000, return_with_leftover_noise="disable")
+    dec = g.add("VAEDecode", samples=out(low), vae=out(vae))
+    vid = g.add("CreateVideo", images=out(dec), fps=16.0)
+    g.add("SaveVideo", video=out(vid), filename_prefix=prefix, format="mp4", codec="h264")
+    return g.nodes
+
+
+LTX_UNET = "ltx-2.3-22b-distilled-1.1-Q4_K_M.gguf"
+LTX_UNET_FALLBACK = "ltx-2.3-22b-distilled-1.1-Q3_K_M.gguf"
+LTX_GEMMA = "gemma-3-12b-it-qat-UD-Q4_K_XL.gguf"
+LTX_CONNECTORS = "ltx-2.3-22b-distilled_embeddings_connectors.safetensors"
+LTX_VAE = "ltx-2.3-22b-distilled_video_vae.safetensors"
+LTX_AUDIO_VAE = "ltx-2.3-22b-distilled_audio_vae.safetensors"
+LTX_UPSCALER = "ltx-2.3-spatial-upscaler-x2-1.1.safetensors"
+LTX_SIGMAS = "1.0, 0.99375, 0.9875, 0.98125, 0.975, 0.909375, 0.725, 0.421875, 0.0"  # distilled, 8 steps
+LTX_SIGMAS_STAGE2 = "0.85, 0.7250, 0.4219, 0.0"  # refine after x2 upscale
+LTX_NEGATIVE = "pc game, console game, video game, cartoon, childish, ugly"
+
+
+def ltx_unet() -> str:
+    """Q4 unet if present in ComfyUI's unet folder, else the Q3 one (checked per build, so a finished download is picked up)."""
+    return LTX_UNET if (config.COMFY_MODELS_DIR / "unet" / LTX_UNET).is_file() else LTX_UNET_FALLBACK
+
+
+def _ltx_half(v: int) -> int:
+    """Stage-1 side: half of v as a multiple of 32 (so the x2 upscale lands on a multiple of 64)."""
+    return max(32, round(v / 64) * 32)
+
+
+def ltx23_i2v(image: str, prompt: str, negative: str, seed: int, frames: int, prefix: str,
+              width: int = 480, height: int = 864, fps: int = 24, audio: bool = True,
+              upscale: bool = True) -> dict:
+    """LTX-2.3 distilled (GGUF) image-to-video with generated audio, as the official template.
+
+    upscale: stage 1 at half size, x2 latent upscale, 3-step stage-2 refine (final size snaps to 2x stage 1).
+    Without it: single stage at full size.
+    """
+    if upscale:
+        w1, h1 = _ltx_half(width), _ltx_half(height)
+        width, height = w1 * 2, h1 * 2
+    else:
+        w1, h1 = width, height
+    g = Graph()
+    model = g.add("UnetLoaderGGUF", unet_name=ltx_unet())
+    clip = g.add("DualCLIPLoaderGGUF", clip_name1=LTX_GEMMA, clip_name2=LTX_CONNECTORS, type="ltxv")
+    vae = g.add("VAELoader", vae_name=LTX_VAE)
+    pos = g.add("CLIPTextEncode", clip=out(clip), text=prompt)
+    neg = g.add("CLIPTextEncode", clip=out(clip), text=LTX_NEGATIVE + ", " + negative)
+    cond = g.add("LTXVConditioning", positive=out(pos), negative=out(neg), frame_rate=float(fps))
+    src = g.add("LoadImage", image=image)
+
+    def prep(w, h):
+        img = g.add("ImageScale", image=out(src), upscale_method="lanczos", width=w, height=h, crop="center")
+        return g.add("LTXVPreprocess", image=out(img), img_compression=18)
+
+    def sample(latent, noise_seed, sigmas, positive, negative_):
+        guider = g.add("CFGGuider", model=out(model), positive=positive, negative=negative_, cfg=1.0)
+        return g.add("SamplerCustomAdvanced", noise=out(g.add("RandomNoise", noise_seed=noise_seed)),
+                     guider=out(guider), sampler=out(g.add("KSamplerSelect", sampler_name="euler")),
+                     sigmas=out(g.add("ManualSigmas", sigmas=sigmas)), latent_image=latent)
+
+    # stage 1
+    vlat = g.add("EmptyLTXVLatentVideo", width=w1, height=h1, length=frames, batch_size=1)
+    vlat = g.add("LTXVImgToVideoInplace", vae=out(vae), image=out(prep(w1, h1)), latent=out(vlat),
+                 strength=0.7 if upscale else 1.0, bypass=False)
+    latent = out(vlat)
+    if audio:
+        avae = g.add("VAELoader", vae_name=LTX_AUDIO_VAE)
+        alat = g.add("LTXVEmptyLatentAudio", audio_vae=out(avae), frames_number=frames, frame_rate=fps, batch_size=1)
+        latent = out(g.add("LTXVConcatAVLatent", video_latent=out(vlat), audio_latent=out(alat)))
+    sampled = sample(latent, seed, LTX_SIGMAS, out(cond, 0), out(cond, 1))
+
+    if upscale:
+        # middle: split, x2 upscale video latent, re-inject the full-size image
+        if audio:
+            sep1 = g.add("LTXVSeparateAVLatent", av_latent=out(sampled))
+            v1, a1 = out(sep1, 0), out(sep1, 1)
+        else:
+            v1, a1 = out(sampled), None
+        up = g.add("LTXVLatentUpsampler", samples=v1, vae=out(vae),
+                   upscale_model=out(g.add("LatentUpscaleModelLoader", model_name=LTX_UPSCALER)))
+        v2 = g.add("LTXVImgToVideoInplace", vae=out(vae), image=out(prep(width, height)), latent=out(up),
+                   strength=1.0, bypass=False)
+        latent = out(v2)
+        if audio:
+            latent = out(g.add("LTXVConcatAVLatent", video_latent=out(v2), audio_latent=a1))
+        # stage 2: refine with guides cropped to the stage-1 latent
+        crop = g.add("LTXVCropGuides", positive=out(cond, 0), negative=out(cond, 1), latent=v1)
+        sampled = sample(latent, seed + 1, LTX_SIGMAS_STAGE2, out(crop, 0), out(crop, 1))
+
+    video_latent, audio_out = out(sampled), None
+    if audio:
+        sep = g.add("LTXVSeparateAVLatent", av_latent=out(sampled))
+        video_latent = out(sep, 0)
+        audio_out = out(g.add("LTXVAudioVAEDecode", samples=out(sep, 1), audio_vae=out(avae)))
+    dec = g.add("VAEDecodeTiled", samples=video_latent, vae=out(vae), tile_size=512, overlap=64,
+                temporal_size=4096, temporal_overlap=4)
+    extra = {"audio": audio_out} if audio_out else {}
+    vid = g.add("CreateVideo", images=out(dec), fps=float(fps), **extra)
+    g.add("SaveVideo", video=out(vid), filename_prefix=prefix, format="mp4", codec="h264")
+    return g.nodes
+
+
+def wan_i2v(image: str, prompt: str, negative: str, seed: int, frames: int, prefix: str,
+            width: int = config.CLIP_W, height: int = config.CLIP_H, steps: int = config.CLIP_STEPS) -> dict:
+    """Wan 2.2 TI2V 5B image-to-video."""
+    g = Graph()
+    unet = g.add("UNETLoader", unet_name="wan2.2_ti2v_5B_fp16.safetensors", weight_dtype=config.CLIP_DTYPE)
+    clip = g.add("CLIPLoader", clip_name="umt5_xxl_fp8_e4m3fn_scaled.safetensors", type="wan", device="default")
+    vae = g.add("VAELoader", vae_name="wan2.2_vae.safetensors")
+    model = g.add("ModelSamplingSD3", model=out(unet), shift=8.0)
+    pos = g.add("CLIPTextEncode", clip=out(clip), text=prompt)
+    neg = g.add("CLIPTextEncode", clip=out(clip), text=negative)
+    img = g.add("LoadImage", image=image)
+    latent = g.add("Wan22ImageToVideoLatent", vae=out(vae), start_image=out(img), width=width, height=height,
+                   length=frames, batch_size=1)
+    ks = g.add("KSampler", model=out(model), positive=out(pos), negative=out(neg), latent_image=out(latent),
+               seed=seed, steps=steps, cfg=5.0, sampler_name="uni_pc", scheduler="simple", denoise=1.0)
+    dec = g.add("VAEDecode", samples=out(ks), vae=out(vae))
+    vid = g.add("CreateVideo", images=out(dec), fps=float(config.CLIP_FPS))
+    g.add("SaveVideo", video=out(vid), filename_prefix=prefix, format="mp4", codec="h264")
+    return g.nodes

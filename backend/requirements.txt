@@ -1,0 +1,11 @@
+# Backend venv: Python 3.10 (spaCy/Kokoro have no 3.13 wheels)
+# torch CPU first:  pip install torch --index-url https://download.pytorch.org/whl/cpu
+fastapi
+uvicorn[standard]
+httpx
+pydantic>=2
+kokoro
+soundfile
+pytest
+pytest-asyncio
+python-multipart

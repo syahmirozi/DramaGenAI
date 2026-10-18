@@ -1,0 +1,284 @@
+"""Data model for a drama project.
+
+`*Draft` models are what the LLM fills in (kept small so a 14B model follows them);
+the stored models add ids, voices and computed fields.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Literal, Optional
+
+from pydantic import BaseModel, Field, field_validator
+
+Style = Literal["realistic", "anime"]
+Gender = Literal["female", "male"]
+ShotType = Literal["extreme close-up", "close-up", "medium shot", "medium close-up",
+                   "wide shot", "over-the-shoulder", "two-shot", "insert"]
+
+
+# ---------- LLM drafts ----------
+
+class CharacterDraft(BaseModel):
+    id: str = Field(description="short id like c1, c2")
+    name: str
+    gender: Gender
+    age: int
+    role: str = Field(description="e.g. heroine, love interest, villain, rival")
+    personality: str
+    appearance: str = Field(description="visual description for an image model: face, hair, body, skin, distinctive features; no clothing")
+    wardrobe: str = Field(description="default outfit, visual terms")
+
+
+class OutlineDraft(BaseModel):
+    title: str
+    logline: str
+    synopsis: str
+    hook: str = Field(description="what grabs the viewer in the first 3 seconds")
+    twist: str
+    cliffhanger: str
+    beats: list[str] = Field(description="6-10 story beats in order, one sentence each, from hook to cliffhanger")
+    characters: list[CharacterDraft]
+
+
+class LineDraft(BaseModel):
+    character_id: str = Field(description="id of the speaking character, or 'narrator'")
+    text: str
+    emotion: str
+
+
+class ShotDraft(BaseModel):
+    shot_type: ShotType
+    characters: list[str] = Field(description="ids of characters visible in the shot")
+    visual: str = Field(description="one still frame, 15-40 words: who (by name), pose, facial expression, setting details, lighting")
+    motion: str = Field(description="one sentence: the subject's physical action AND a camera move (push-in, pan, handheld, tilt, pull-back). Never just 'static'")
+    dialogue: list[LineDraft] = Field(default_factory=list, description="0-2 short lines spoken in this shot")
+
+
+class SceneDraft(BaseModel):
+    location: str
+    time_of_day: str
+    mood: str
+    shots: list[ShotDraft]
+
+
+class ShotListDraft(BaseModel):
+    scenes: list[SceneDraft]
+
+
+# ---------- Stored ----------
+
+class Character(CharacterDraft):
+    voice: str
+    portrait: Optional[str] = None      # path relative to the project (or series) folder
+    portrait_seed: Optional[int] = None
+    introduced_in: Optional[int] = None  # series: episode that added this character (None = series bible)
+
+
+class Line(LineDraft):
+    audio: Optional[str] = None
+    audio_s: Optional[float] = None
+
+
+class Shot(BaseModel):
+    id: str
+    shot_type: ShotType
+    characters: list[str]
+    visual: str
+    motion: str
+    dialogue: list[Line]
+    duration_s: float
+    keyframe: Optional[str] = None
+    keyframe_seed: Optional[int] = None
+    qc_score: Optional[int] = None
+    qc_notes: Optional[str] = None
+    clip: Optional[str] = None
+    clip_seed: Optional[int] = None
+    clip_model: Optional[str] = None   # video_mode that rendered `clip`
+
+
+class Scene(BaseModel):
+    id: str
+    location: str
+    time_of_day: str
+    mood: str
+    shots: list[Shot]
+
+
+class Story(BaseModel):
+    title: str
+    logline: str
+    synopsis: str
+    hook: str
+    twist: str
+    cliffhanger: str
+    beats: list[str] = Field(default_factory=list)
+    characters: list[Character]
+    scenes: list[Scene] = Field(default_factory=list)
+
+    @property
+    def duration_s(self) -> float:
+        return round(sum(s.duration_s for sc in self.scenes for s in sc.shots), 1)
+
+
+VideoMode = Literal["kenburns", "wan5b", "wan14b", "ltx23"]
+VIDEO_MODE_ALIASES = {"wan": "wan5b"}  # older projects
+
+
+def _video_mode(v):
+    return VIDEO_MODE_ALIASES.get(v, v)
+
+
+class ProjectCreate(BaseModel):
+    premise: str
+    genre: str = "romance"
+    style: Style = "realistic"
+    target_seconds: int = Field(60, ge=15, le=180)
+    video_mode: VideoMode = Field("wan5b", description="kenburns = pan/zoom on keyframes; others = AI video model")
+
+    @field_validator("video_mode", mode="before")
+    @classmethod
+    def _alias(cls, v):
+        return _video_mode(v)
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+class PublishMeta(BaseModel):
+    """Publish page: metadata and light edits applied when rendering the publish version."""
+    title: str = ""
+    caption: str = ""
+    hashtags: list[str] = Field(default_factory=list)
+    source: Optional[str] = None      # output/*.mp4 to publish from (None = project.output)
+    trim_start: float = Field(0.0, ge=0)
+    trim_end: float = Field(0.0, ge=0)  # seconds cut from the end
+    intro_card: bool = True           # series title + "EP n" card at the start
+    outro_card: bool = True
+    outro_text: str = "To be continued…"
+    thumbnail: Optional[str] = None   # relative path (a keyframe, the cover, or a rendered thumb)
+    final: Optional[str] = None       # publish/<timestamp>.mp4, the rendered publish version
+    ready: bool = False               # user marked the episode ready to post
+
+
+class Project(ProjectCreate):
+    id: str
+    created_at: str = Field(default_factory=_now)
+    updated_at: str = Field(default_factory=_now)
+    story: Optional[Story] = None
+    music: Optional[str] = None     # optional background track, relative path
+    output: Optional[str] = None    # final MP4, relative path
+    series_id: Optional[str] = None       # set for episodes of a series (None = standalone drama)
+    episode_number: Optional[int] = None
+    publish: PublishMeta = Field(default_factory=PublishMeta)
+
+
+class ProjectSettings(BaseModel):
+    """Fields the user can change after creation."""
+    style: Optional[Style] = None
+    video_mode: Optional[VideoMode] = None
+    target_seconds: Optional[int] = Field(None, ge=15, le=180)
+
+    @field_validator("video_mode", mode="before")
+    @classmethod
+    def _alias(cls, v):
+        return _video_mode(v)
+
+
+# ---------- Series ----------
+# A series folder holds the bible (title, synopsis, storyline, characters, cover);
+# each episode is a normal Project stored under projects/<series_id>/episodes/epNN/.
+
+class EpisodePlanDraft(BaseModel):
+    number: int
+    title: str
+    synopsis: str = Field(description="3-4 sentences: what happens in this episode")
+    cliffhanger: str = Field(description="the closing hook that makes viewers watch the next episode")
+
+
+class SeriesOutlineDraft(BaseModel):
+    title: str
+    logline: str
+    synopsis: str = Field(description="the whole series arc in 5-8 sentences")
+    characters: list[CharacterDraft]
+    storyline: list[EpisodePlanDraft] = Field(description="one entry per episode, in order")
+
+
+class EpisodePlan(EpisodePlanDraft):
+    pass
+
+
+class SeriesCreate(BaseModel):
+    premise: str
+    genre: str = "romance"
+    style: Style = "realistic"
+    episode_count: int = Field(8, ge=1, le=60)
+    episode_seconds: int = Field(60, ge=15, le=180)   # target length of each episode
+    video_mode: VideoMode = "wan5b"                   # default for new episodes
+
+    @field_validator("video_mode", mode="before")
+    @classmethod
+    def _alias(cls, v):
+        return _video_mode(v)
+
+
+class Series(SeriesCreate):
+    id: str
+    created_at: str = Field(default_factory=_now)
+    updated_at: str = Field(default_factory=_now)
+    title: Optional[str] = None          # None until the outline is written
+    logline: str = ""
+    synopsis: str = ""
+    characters: list[Character] = Field(default_factory=list)   # portraits under <series>/characters/
+    storyline: list[EpisodePlan] = Field(default_factory=list)  # the plan; episodes are created from it
+    cover: Optional[str] = None          # covers/<seed>.png or covers/upload_<ts>.<ext>
+    cover_seed: Optional[int] = None
+    cover_prompt: Optional[str] = None
+
+
+class SeriesUpdate(BaseModel):
+    """Bible edits from the UI; omitted fields are unchanged."""
+    title: Optional[str] = None
+    logline: Optional[str] = None
+    synopsis: Optional[str] = None
+    genre: Optional[str] = None
+    style: Optional[Style] = None
+    episode_count: Optional[int] = Field(None, ge=1, le=60)
+    episode_seconds: Optional[int] = Field(None, ge=15, le=180)
+    video_mode: Optional[VideoMode] = None
+    characters: Optional[list[Character]] = None
+    storyline: Optional[list[EpisodePlan]] = None
+    cover: Optional[str] = None
+    cover_prompt: Optional[str] = None
+
+    @field_validator("video_mode", mode="before")
+    @classmethod
+    def _alias(cls, v):
+        return _video_mode(v)
+
+
+class EpisodeCreate(BaseModel):
+    number: Optional[int] = None         # default: first storyline entry without an episode yet
+    video_mode: Optional[VideoMode] = None
+    target_seconds: Optional[int] = Field(None, ge=15, le=180)
+
+
+class EpisodeSummary(BaseModel):
+    id: str
+    number: int
+    title: str                           # story title, else the storyline title
+    video_mode: VideoMode
+    has_script: bool
+    shots: int = 0
+    keyframes: int = 0
+    clips: int = 0                       # clips matching the episode's video_mode
+    voices: int = 0                      # shots whose lines all have audio
+    duration_s: float = 0.0
+    output: Optional[str] = None
+    publish_final: Optional[str] = None
+    ready: bool = False
+    updated_at: str
+
+
+class SeriesDetail(Series):
+    episodes: list[EpisodeSummary] = Field(default_factory=list)

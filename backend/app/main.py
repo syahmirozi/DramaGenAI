@@ -1,0 +1,216 @@
+"""DramaGenAI API.  Run from backend/:  .venv\\Scripts\\uvicorn app.main:app --port 8000"""
+from __future__ import annotations
+
+import logging
+import mimetypes
+from contextlib import asynccontextmanager
+from typing import Optional
+
+import httpx
+from fastapi import FastAPI, File, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from . import config, routes_insights, routes_publish, routes_series, settings_store, storage
+from .deps import ensure_idle as _ensure_idle, load_project as _load
+from .jobs import Job, manager as jobs
+from .openai_client import OpenAIChat
+from .pipeline.runner import STAGES, run_stage
+from .schemas import Project, ProjectCreate, ProjectSettings, Story
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+# Windows' registry often lacks these, and phones care about correct types
+mimetypes.add_type("application/manifest+json", ".webmanifest")
+mimetypes.add_type("image/svg+xml", ".svg")
+mimetypes.add_type("video/mp4", ".mp4")
+mimetypes.add_type("text/javascript", ".js")
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    jobs.start()
+    yield
+    await jobs.stop()
+
+
+app = FastAPI(title="DramaGenAI", lifespan=lifespan)
+@app.middleware("http")
+async def no_cache_html(request, call_next):
+    """Always revalidate the app shell so phones pick up new builds (hashed assets can cache)."""
+    response = await call_next(request)
+    if response.headers.get("content-type", "").startswith("text/html") or request.url.path.endswith(".webmanifest"):
+        response.headers["Cache-Control"] = "no-cache"
+    return response
+
+
+app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+                   allow_methods=["*"], allow_headers=["*"])
+
+
+for _r in (routes_series.router, routes_insights.router, routes_publish.router):
+    app.include_router(_r)
+
+
+@app.get("/api/health")
+async def health():
+    out = {"script_provider": settings_store.load().script_provider}
+    async with httpx.AsyncClient(timeout=3) as client:
+        for name, url in (("ollama", f"{config.OLLAMA_URL}/api/tags"),
+                          ("comfyui", f"{config.COMFY_URL}/system_stats")):
+            try:
+                out[name] = (await client.get(url)).status_code == 200
+            except httpx.HTTPError:
+                out[name] = False
+    return out
+
+
+@app.get("/api/settings", response_model=settings_store.SettingsPublic)
+def get_settings():
+    return settings_store.public(settings_store.load())
+
+
+@app.put("/api/settings", response_model=settings_store.SettingsPublic)
+def put_settings(data: settings_store.SettingsUpdate):
+    s = settings_store.update(data)
+    if s.script_provider == "openai" and not s.effective_key():
+        raise HTTPException(400, "add an OpenAI API key before switching scripts to OpenAI")
+    return settings_store.public(s)
+
+
+@app.post("/api/settings/openai/test")
+async def test_openai():
+    """Check the saved key and list chat models it can use."""
+    s = settings_store.load()
+    key = s.effective_key()
+    if not key:
+        raise HTTPException(400, "no OpenAI API key saved")
+    try:
+        models = await OpenAIChat(key, s.openai_model, s.openai_base_url).list_models()
+    except Exception as exc:
+        raise HTTPException(400, str(exc))
+    return {"ok": True, "models": models, "model_available": s.openai_model in models}
+
+
+@app.get("/api/projects", response_model=list[Project])
+def list_projects():
+    return storage.list_all()
+
+
+@app.post("/api/projects", response_model=Project, status_code=201)
+def create_project(data: ProjectCreate):
+    return storage.create(data)
+
+
+@app.get("/api/projects/{project_id}", response_model=Project)
+def get_project(project_id: str):
+    return _load(project_id)
+
+
+@app.patch("/api/projects/{project_id}", response_model=Project)
+def update_settings(project_id: str, data: ProjectSettings):
+    _ensure_idle(project_id)
+    project = _load(project_id)
+    for k, v in data.model_dump(exclude_none=True).items():
+        setattr(project, k, v)
+    return storage.save(project)
+
+
+@app.put("/api/projects/{project_id}/story", response_model=Project)
+def update_story(project_id: str, story: Story):
+    """Save the user's edits to the script."""
+    _ensure_idle(project_id)
+    project = _load(project_id)
+    project.story = story
+    return storage.save(project)
+
+
+@app.post("/api/projects/{project_id}/music", response_model=Project)
+async def upload_music(project_id: str, file: UploadFile = File(...)):
+    _ensure_idle(project_id)
+    project = _load(project_id)
+    ext = (file.filename or "").rsplit(".", 1)[-1].lower()
+    if ext not in ("mp3", "wav", "m4a", "ogg", "flac"):
+        raise HTTPException(400, "music must be mp3/wav/m4a/ogg/flac")
+    dest = storage.project_dir(project_id) / "music" / f"bgm.{ext}"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_bytes(await file.read())
+    project.music = f"music/bgm.{ext}"
+    return storage.save(project)
+
+
+@app.delete("/api/projects/{project_id}/music", response_model=Project)
+def remove_music(project_id: str):
+    """Detach the background track (the file itself is kept)."""
+    project = _load(project_id)
+    project.music = None
+    return storage.save(project)
+
+
+class RunRequest(BaseModel):
+    shot_ids: Optional[list[str]] = None
+    char_ids: Optional[list[str]] = None
+    qc: bool = True
+
+
+@app.post("/api/projects/{project_id}/run/{stage}", response_model=Job, status_code=202)
+def run(project_id: str, stage: str, req: Optional[RunRequest] = None):
+    if stage not in STAGES:
+        raise HTTPException(400, f"stage must be one of {STAGES}")
+    _ensure_idle(project_id)
+    project = _load(project_id)
+    if stage not in ("script", "all") and not project.story:
+        raise HTTPException(400, "generate the script first")
+    req = req or RunRequest()
+
+    async def fn(progress):
+        await run_stage(project_id, stage, progress, shot_ids=req.shot_ids, char_ids=req.char_ids, qc=req.qc)
+
+    kind = stage if not req.shot_ids else f"{stage} ({', '.join(req.shot_ids)})"
+    return jobs.submit(project_id, kind, fn)
+
+
+# backwards-compatible alias from Phase 1
+@app.post("/api/projects/{project_id}/script", response_model=Job, status_code=202)
+def generate_script(project_id: str):
+    return run(project_id, "script")
+
+
+@app.get("/api/jobs", response_model=list[Job])
+def list_jobs(project_id: Optional[str] = None):
+    return [j for j in jobs.jobs.values() if project_id in (None, j.project_id)]
+
+
+@app.get("/api/jobs/{job_id}", response_model=Job)
+def get_job(job_id: str):
+    if job_id not in jobs.jobs:
+        raise HTTPException(404, "job not found")
+    return jobs.jobs[job_id]
+
+
+@app.post("/api/jobs/{job_id}/cancel", response_model=Job)
+async def cancel_job(job_id: str):
+    if job_id not in jobs.jobs:
+        raise HTTPException(404, "job not found")
+    await jobs.cancel(job_id)
+    return jobs.jobs[job_id]
+
+
+@app.websocket("/ws/jobs")
+async def ws_jobs(ws: WebSocket):
+    await ws.accept()
+    q = jobs.subscribe()
+    try:
+        while True:
+            await ws.send_json(await q.get())
+    except WebSocketDisconnect:
+        pass
+    finally:
+        jobs.unsubscribe(q)
+
+
+config.PROJECTS_DIR.mkdir(parents=True, exist_ok=True)
+app.mount("/files", StaticFiles(directory=config.PROJECTS_DIR), name="files")
+
+_FRONTEND = config.ROOT / "frontend" / "dist"
+if _FRONTEND.exists():
+    app.mount("/", StaticFiles(directory=_FRONTEND, html=True), name="frontend")

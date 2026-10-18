@@ -1,0 +1,36 @@
+{
+  "name": "dramagen-frontend",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview",
+    "ui:fix": "node -e \"const fs=require('fs');for(const f of fs.readdirSync('src/components/ui')){const p='src/components/ui/'+f;const s=fs.readFileSync(p,'utf8');if(s.includes('from \\\"cn\\\"'))fs.writeFileSync(p,s.replaceAll('from \\\"cn\\\"','from \\\"@/lib/utils\\\"'))}\""
+  },
+  "dependencies": {
+    "@tailwindcss/vite": "4.3.3",
+    "class-variance-authority": "0.7.1",
+    "clsx": "2.1.1",
+    "cn": "^0.5.0",
+    "lucide-react": "1.59.0",
+    "next-themes": "^0.4.6",
+    "radix-ui": "^1.8.1",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "recharts": "^3.8.0",
+    "sonner": "^2.0.8",
+    "tailwind-merge": "3.7.0",
+    "tailwindcss": "4.3.3",
+    "tw-animate-css": "1.4.0"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.5",
+    "@types/react": "18.3.12",
+    "@types/react-dom": "18.3.1",
+    "@vitejs/plugin-react": "4.3.4",
+    "typescript": "5.6.3",
+    "vite": "6.0.7"
+  }
+}

@@ -1,0 +1,197 @@
+"""Stage 4: ffmpeg assembly -> 1080x1920 MP4 with voices, burned subtitles and optional music.
+
+Per shot a silent segment of exactly the shot's duration is rendered (Wan clip slowed a bit
+and held on its last frame if short; or a Ken Burns pan/zoom over the keyframe), segments are
+concatenated, then the dialogue timeline + subtitles + music are laid on top.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+import shutil
+import subprocess
+from datetime import datetime
+from pathlib import Path
+
+from .. import config, metrics, storage
+from ..schemas import Project, Shot
+from .common import Progress, all_shots, noop_progress
+from .voice import LEAD_IN_S, LINE_GAP_S
+
+log = logging.getLogger(__name__)
+W, H, FPS = config.OUT_W, config.OUT_H, config.OUT_FPS
+MAX_SLOWDOWN = 1.5
+X264 = ["-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p"]
+
+
+def find_tool(name: str) -> str:
+    found = shutil.which(name)
+    if found:
+        return found
+    links = Path(os.environ.get("LOCALAPPDATA", "")) / "Microsoft" / "WinGet" / "Links" / f"{name}.exe"
+    if links.exists():
+        return str(links)
+    raise FileNotFoundError(f"{name} not found; install ffmpeg (winget install Gyan.FFmpeg)")
+
+
+def run(args: list, cwd: Path | None = None) -> str:
+    p = subprocess.run([str(a) for a in args], cwd=cwd, capture_output=True, text=True,
+                       encoding="utf-8", errors="replace")
+    if p.returncode != 0:
+        raise RuntimeError(f"{Path(args[0]).name} failed: {p.stderr[-1500:]}")
+    return p.stdout
+
+
+def media_duration(path: Path) -> float:
+    out = run([find_tool("ffprobe"), "-v", "error", "-show_entries", "format=duration",
+               "-of", "default=nw=1:nk=1", path])
+    return float(out.strip())
+
+
+FILL = f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},setsar=1"
+
+
+def segment_from_clip(clip: Path, dur: float, dest: Path) -> None:
+    length = media_duration(clip)
+    slow = min(MAX_SLOWDOWN, max(1.0, dur / length))
+    vf = f"setpts={slow:.4f}*PTS,fps={FPS},{FILL},tpad=stop_mode=clone:stop_duration={dur:.2f}"
+    run([find_tool("ffmpeg"), "-y", "-v", "error", "-i", clip, "-vf", vf, "-t", f"{dur:.3f}", "-an", *X264, dest])
+
+
+KB_MOVES = [
+    # (zoom expr, x expr, y expr) — `p` = progress 0..1
+    ("1+0.10*{p}", "iw/2-(iw/zoom/2)", "ih/2-(ih/zoom/2)"),            # push in
+    ("1.10-0.10*{p}", "iw/2-(iw/zoom/2)", "ih/2-(ih/zoom/2)"),         # pull out
+    ("1.08", "(iw-iw/zoom)*{p}", "ih/2-(ih/zoom/2)"),                   # pan right
+    ("1.08", "(iw-iw/zoom)*(1-{p})", "ih/2-(ih/zoom/2)"),               # pan left
+]
+
+
+def segment_from_image(image: Path, dur: float, dest: Path, move: int) -> None:
+    frames = max(1, round(dur * FPS))
+    p = f"(on/{frames})"
+    z, x, y = (e.format(p=p) for e in KB_MOVES[move % len(KB_MOVES)])
+    vf = (f"scale={W * 2}:{H * 2}:force_original_aspect_ratio=increase,crop={W * 2}:{H * 2},"
+          f"zoompan=z='{z}':x='{x}':y='{y}':d={frames}:s={W}x{H}:fps={FPS},setsar=1")
+    run([find_tool("ffmpeg"), "-y", "-v", "error", "-loop", "1", "-i", image, "-vf", vf,
+         "-frames:v", frames, "-an", *X264, dest])
+
+
+def ass_time(t: float) -> str:
+    cs = int(round(t * 100))
+    h, cs = divmod(cs, 360000)
+    m, cs = divmod(cs, 6000)
+    s, cs = divmod(cs, 100)
+    return f"{h}:{m:02d}:{s:02d}.{cs:02d}"
+
+
+def build_timeline(shots: list[Shot]) -> list[tuple[float, float, Path | str, str]]:
+    """(start, end, audio rel path, text) for every voiced line."""
+    events, t = [], 0.0
+    for shot in shots:
+        cursor = t + LEAD_IN_S
+        for ln in shot.dialogue:
+            if ln.audio and ln.audio_s:
+                events.append((cursor, cursor + ln.audio_s, ln.audio, ln.text))
+                cursor += ln.audio_s + LINE_GAP_S
+        t += shot.duration_s
+    return events
+
+
+def write_ass(events, path: Path) -> None:
+    head = f"""[Script Info]
+ScriptType: v4.00+
+PlayResX: {W}
+PlayResY: {H}
+WrapStyle: 0
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Arial,68,&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,5,2,2,90,90,380,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+"""
+    rows = [f"Dialogue: 0,{ass_time(s)},{ass_time(e)},Default,,0,0,0,,{txt.replace(chr(10), ' ')}"
+            for s, e, _, txt in events]
+    path.write_text(head + "\n".join(rows) + "\n", encoding="utf-8")
+
+
+def mix_audio(events, total: float, pdir: Path, music: Path | None, dest: Path) -> None:
+    ffmpeg = find_tool("ffmpeg")
+    args = [ffmpeg, "-y", "-v", "error", "-f", "lavfi", "-t", f"{total:.3f}", "-i", "anullsrc=r=48000:cl=stereo"]
+    filters, labels = [], ["[0:a]"]
+    for i, (start, _, rel, _) in enumerate(events, 1):
+        args += ["-i", pdir / rel]
+        ms = int(start * 1000)
+        filters.append(f"[{i}:a]aresample=48000,adelay={ms}|{ms},volume=1.6[v{i}]")
+        labels.append(f"[v{i}]")
+    if music:
+        idx = len(events) + 1
+        args += ["-stream_loop", "-1", "-i", music]
+        filters.append(f"[{idx}:a]aresample=48000,volume=0.12,afade=t=out:st={max(0, total - 2):.2f}:d=2[m]")
+        labels.append("[m]")
+    filters.append(f"{''.join(labels)}amix=inputs={len(labels)}:normalize=0:duration=first,"
+                   f"alimiter=limit=0.95[out]")
+    args += ["-filter_complex", ";".join(filters), "-map", "[out]", "-t", f"{total:.3f}",
+             "-c:a", "aac", "-b:a", "192k", dest]
+    run(args)
+
+
+def _assemble_sync(project: Project, progress_sync) -> str:
+    pdir = storage.project_dir(project.id)
+    work = pdir / "render"
+    work.mkdir(parents=True, exist_ok=True)
+    shots = all_shots(project)
+    if not shots or not all(s.keyframe for s in shots):
+        raise ValueError("every shot needs a keyframe before assembly")
+
+    segs = []
+    for i, shot in enumerate(shots):
+        progress_sync(f"Rendering {shot.id} ({i + 1}/{len(shots)})", 0.8 * i / len(shots))
+        seg = work / f"seg_{shot.id}.mp4"
+        use_clip = project.video_mode != "kenburns" and shot.clip and (pdir / shot.clip).exists()
+        if use_clip:
+            segment_from_clip(pdir / shot.clip, shot.duration_s, seg)
+        else:
+            segment_from_image(pdir / shot.keyframe, shot.duration_s, seg, i)
+        segs.append(seg)
+
+    progress_sync("Joining shots", 0.82)
+    (work / "concat.txt").write_text("".join(f"file '{s.name}'\n" for s in segs), encoding="utf-8")
+    run([find_tool("ffmpeg"), "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", "concat.txt",
+         "-c", "copy", "video.mp4"], cwd=work)
+
+    progress_sync("Mixing audio", 0.86)
+    total = sum(s.duration_s for s in shots)
+    events = build_timeline(shots)
+    music = pdir / project.music if project.music and (pdir / project.music).exists() else None
+    mix_audio(events, total, pdir, music, work / "audio.m4a")
+    write_ass(events, work / "subs.ass")
+
+    progress_sync("Burning subtitles", 0.9)
+    out_dir = pdir / "output"
+    out_dir.mkdir(exist_ok=True)
+    name = f"{datetime.now():%Y%m%d_%H%M%S}.mp4"
+    # cwd=work so the ass filter gets a plain relative path (Windows drive colons break filter syntax)
+    run([find_tool("ffmpeg"), "-y", "-v", "error", "-i", "video.mp4", "-i", "audio.m4a",
+         "-vf", "ass=subs.ass", *X264, "-c:a", "copy", "-movflags", "+faststart",
+         "-t", f"{total:.3f}", str(out_dir / name)], cwd=work)
+    return f"output/{name}"
+
+
+async def assemble(project: Project, *, progress: Progress = noop_progress) -> str:
+    loop = asyncio.get_running_loop()
+
+    def progress_sync(msg, pct):
+        asyncio.run_coroutine_threadsafe(progress(msg, pct), loop)
+
+    n_shots = len(all_shots(project)) if project.story else 0
+    with metrics.timed("assemble", project.id, model="ffmpeg", video_mode=project.video_mode, shots=n_shots) as m:
+        rel = await asyncio.to_thread(_assemble_sync, project, progress_sync)
+        m["duration_s"] = round(sum(s.duration_s for s in all_shots(project)), 2)
+    project.output = rel
+    storage.save(project)
+    await progress("Done", 1.0)
+    return rel

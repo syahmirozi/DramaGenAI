@@ -1,0 +1,100 @@
+# DramaGenAI — Project Overview
+
+*Last updated: 2026-10-19 (series, analytics, publish). Keep this file current; detailed build history and benchmarks are in [PLAN.md](../PLAN.md).*
+
+## Goal
+
+Generate **vertical AI short dramas** (ReelShort/DramaBox style, 15–120 s, 9:16) **locally** on one Windows PC. The user types a premise on a phone or desktop, the app writes the script, generates consistent characters, keyframes, moving clips and voices, and delivers a finished MP4 with subtitles.
+
+```mermaid
+flowchart TD
+  A[Premise, genre, style, length, video mode] --> B[Script: outline + beats → scenes/shots/dialogue]
+  B --> C{User edits in UI}
+  C --> D[Character portraits]
+  D --> E[Keyframe per shot + AI quality check]
+  B --> V[Voice per dialogue line]
+  E --> F{Video mode}
+  F -->|kenburns| G
+  F -->|wan5b / wan14b / ltx23| H[AI video clip per shot] --> G
+  V --> G[Assemble 1080×1920 MP4: clips + voices + subtitles + music]
+  G --> I[Watch / download on phone]
+```
+
+## Status
+
+| # | Phase | Status | Notes |
+|---|---|---|---|
+| 0 | Setup (ComfyUI, models, ffmpeg, Kokoro) | ✅ Done | Venvs, scripts/download_models.py |
+| 1 | Script engine | ✅ Done | Ollama qwen2.5:14b; optional ChatGPT via OpenAI API key (Settings) |
+| 2 | Visuals | ✅ Done | SDXL + IPAdapter face, qwen2.5vl QC with up to 2 retries |
+| 3 | Motion + voice | ✅ Done | 4 video modes; Kokoro TTS |
+| 4 | Assembly | ✅ Done | ffmpeg; ASS subtitles; optional music upload |
+| 5 | Web UI | ✅ Done | Phone-first, PWA manifest, live job progress, per-shot regenerate, Settings |
+| — | Deployment | ✅ Done | Servy services: API, ComfyUI, Ollama; LAN on :8000 |
+| — | Video model upgrade | ✅ Done | Wan 2.2 14B + LTX-2.3 HQ added; comparison page |
+| — | Series + episodes | ✅ Built (needs API restart) | Series bible, storyline, shared characters, cover; episodes in `projects/<sid>/episodes/epNN/` |
+| — | Analytics + Publish pages, shadcn UI | ✅ Built (needs UI build + API restart) | Dock: Series · Analytics · Publish · Settings |
+| 6 | n8n automation | ⬜ Optional | Batch/scheduled generation, auto-posting |
+
+## Current defaults
+
+| Setting | Value | Where |
+|---|---|---|
+| Script writer | Local Ollama `qwen2.5:14b-instruct-q4_K_M` (switchable to OpenAI) | Settings page / `data/settings.json` |
+| Image models | RealVisXL 5 (realistic), Animagine XL 4 (anime) | `workflows.STYLES` |
+| Video default for new projects | `wan5b` | `schemas.ProjectCreate.video_mode` |
+| Voices | Kokoro, assigned by gender | `config.VOICES` |
+| Output | 1080×1920 @24, H.264 + AAC | `config.OUT_*` |
+
+## Decisions made
+
+| Topic | Decision | Why |
+|---|---|---|
+| Orchestration | Backend owns the pipeline; n8n optional later | Long GPU jobs, retries and files are awkward in n8n |
+| Language | English dialogue | Best local TTS quality (Kokoro) |
+| Style | Selectable per project: realistic / anime | User choice |
+| Video models | User picks per project; decides "best" from comparisons | User prefers quality over speed |
+| Video quality favourite | LTX-2.3 looks and sounds best to the user; now runs HQ (Q4 + x2 upscale, 576×1024) | Comparison 2026-10-18 |
+| ChatGPT | API key, not ChatGPT subscription; scripts only | Subscriptions don't include API access; encoders can't be swapped (see below) |
+| Hosting | Windows services via Servy; LAN only, no login | Phone testing on home Wi-Fi |
+| Build mode | Ask "sub-agents or inline" before long tasks | User preference |
+
+**Why ChatGPT can't replace a video model's text encoder:** models like LTX (Gemma) and MiniMax-H3 (Qwen3-VL) read the encoder's *internal hidden states*, not text. Only the model's own encoder works there. ChatGPT can still write and polish the prompts.
+
+## Open decisions (ask the user)
+
+- May the unused pre-shadcn files (`frontend/src/ProjectView.tsx`, `SettingsView.tsx`, `useJobs.ts`, `styles.css`) be deleted?
+- Should existing standalone dramas be convertible into a series (copy into a new series folder)? Currently listed under "Standalone dramas".
+- Theme chart colours are a bit light for dark mode / borderline for colour-blind readers (dataviz check); tune `--chart-*` in `index.css`?
+
+- Should **LTX-2.3 HQ** become the default video mode for new projects (instead of `wan5b`)?
+- Hostname `neowhite`: the user follows `docs/neowhite-hostname.md` (router reservation + rename + router DNS); the firewall rule for port 8000 is still needed.
+- RAM upgrade (2×8 GB → 32 GB, or 64 GB) decides when to try LTX-2.5 / MiniMax-H3.
+
+## Roadmap / backlog
+
+| Priority | Item | Notes |
+|---|---|---|
+| High | **Lip-synced dialogue (InfiniteTalk)** | Kijai ComfyUI-WanVideoWrapper; Wan 2.1 I2V 14B Q4 GGUF + InfiniteTalk adapter + wav2vec2; drives mouths from our Kokoro WAVs. Multi variant for 2 speakers |
+| High | **Mix LTX-generated audio** (ambience/SFX) under dialogue in assembly | `assemble.segment_from_clip` currently drops clip audio (`-an`) |
+| Medium | After RAM ≥32 GB: **LTX-2.5** (unsloth Q4_K_M 13.6 GB + Gemma-4 int8 encoder 15.4 GB) | Gated community Gemma-4 GGUF exists (needs a ComfyUI-GGUF patch) |
+| Medium | After RAM ≥32–64 GB: **MiniMax-H3 `ref2va`** (character reference → consistent faces, with audio) | Runs via stable-diffusion.cpp (`sd-cli`), Qwen3-VL 32B encoder ≥13 GB; check licence territory |
+| Medium | Two-person shots blend faces | Better masks/regional prompting, or a reference-to-video model |
+| Medium | Final length overshoots target when lines are long | Tighten `fit_to_target` or shorten lines in the prompt |
+| Low | Wan 2.2 Animate for pose-driven action | Q3_K_M GGUF fits; reference video required |
+| Low | n8n phase 6 | Webhook into `/api/projects` + `/run/all` |
+| Low | Login/auth if exposed beyond the home LAN | Currently none |
+
+## Hardware constraints
+
+- **GPU RTX 3060 12 GB:** fine for SDXL; video models run partially offloaded.
+- **RAM 16 GB is the real ceiling.** One model family at a time, ≤Q4 GGUF. The upgrade path is 32 GB, then 64 GB.
+- **Network:** DNS drops now and then; the download script retries and resumes.
+
+## Where things are
+
+- Code, commands, gotchas: [AGENTS.md](../AGENTS.md)
+- Claude-specific working rules: [CLAUDE.md](../CLAUDE.md)
+- Build history and benchmarks: [PLAN.md](../PLAN.md)
+- LAN hostname guide: [neowhite-hostname.md](neowhite-hostname.md)
+- Comparison page (example): `http://192.168.0.212:8000/files/351804ef34/compare/index.html`
