@@ -25,6 +25,7 @@ from .schemas import CloudVideoModel
 log = logging.getLogger(__name__)
 
 FAL_QUEUE = "https://queue.fal.run"
+FAL_REST = "https://rest.fal.ai"            # storage uploads (same flow as the official fal-client)
 REPLICATE_API = "https://api.replicate.com/v1"
 POLL_S = 5.0
 TIMEOUT_S = 1800
@@ -51,6 +52,18 @@ CATALOG: list[CloudVideoModel] = [
                     endpoint="fal-ai/minimax/hailuo-02/standard/image-to-video", durations=[6, 10],
                     extra={"resolution": "768P", "prompt_optimizer": False}, usd_per_s=0.045,
                     hint="MiniMax, cheapest"),
+    # scene mode: one clip per scene, characters from their sheets, dialogue spoken with lip-sync
+    CloudVideoModel(key="fal_kling3_scene", label="Kling 3.0 Pro · scenes", provider="fal",
+                    endpoint="fal-ai/kling-video/v3/pro/image-to-video", image_field="start_image_url",
+                    durations=list(range(3, 16)), negative_field="negative_prompt",
+                    extra={"generate_audio": True, "shot_type": "customize"}, usd_per_s=0.168, audio=True,
+                    scene_adapter="kling3", hint="whole scene per clip, sheets as refs, lip-synced dialogue"),
+    CloudVideoModel(key="fal_seedance2_scene", label="Seedance 2.0 · scenes", provider="fal",
+                    endpoint="bytedance/seedance-2.0/reference-to-video", image_field="image_urls",
+                    durations=list(range(4, 16)),
+                    extra={"resolution": "720p", "aspect_ratio": "9:16", "generate_audio": True},
+                    usd_per_s=0.30, audio=True, scene_adapter="seedance2_ref",
+                    hint="whole scene per clip, up to 9 reference images, lip-synced dialogue"),
 ]
 
 
@@ -82,11 +95,39 @@ def require_key(m: CloudVideoModel, s: Optional[settings_store.Settings] = None)
     return key
 
 
+def jpeg_bytes(path: Path) -> bytes:
+    """Image as JPEG (~250 KB instead of a 1.5 MB PNG)."""
+    return subprocess.run([find_tool("ffmpeg"), "-v", "error", "-i", str(path), "-q:v", "3", "-f", "image2pipe",
+                           "-vcodec", "mjpeg", "-"], capture_output=True, check=True).stdout
+
+
 def image_data_uri(path: Path) -> str:
-    """Keyframe as a JPEG data URI (~250 KB instead of a 1.5 MB PNG), so nothing needs hosting."""
-    jpg = subprocess.run([find_tool("ffmpeg"), "-v", "error", "-i", str(path), "-q:v", "3", "-f", "image2pipe",
-                          "-vcodec", "mjpeg", "-"], capture_output=True, check=True).stdout
-    return "data:image/jpeg;base64," + base64.b64encode(jpg).decode()
+    return "data:image/jpeg;base64," + base64.b64encode(jpeg_bytes(path)).decode()
+
+
+async def fal_upload(c: httpx.AsyncClient, key: str, data: bytes, name: str) -> str:
+    """Upload to fal storage; returns a URL the model can fetch."""
+    r = await c.post(f"{FAL_REST}/storage/upload/initiate?storage_type=gcs",
+                     json={"file_name": name, "content_type": "image/jpeg"},
+                     headers={"Authorization": f"Key {key}", "Accept": "application/json"})
+    if r.status_code >= 400:
+        raise CloudError(f"fal upload rejected: {_error(r)}")
+    d = r.json()
+    put = await c.put(d["upload_url"], content=data, headers={"Content-Type": "image/jpeg"})
+    if put.status_code >= 400:
+        raise CloudError(f"fal upload failed: {_error(put)}")
+    return d["file_url"]
+
+
+async def image_ref(c: httpx.AsyncClient, provider: str, key: str, path: Path) -> str:
+    """A URL for a local image: fal storage for fal (data URIs are meant for tiny files), else a data URI."""
+    data = jpeg_bytes(path)
+    if provider == "fal":
+        try:
+            return await fal_upload(c, key, data, path.stem + ".jpg")
+        except (CloudError, httpx.HTTPError, KeyError, ValueError) as exc:
+            log.warning("fal upload of %s failed, sending inline: %s", path.name, exc)
+    return "data:image/jpeg;base64," + base64.b64encode(data).decode()
 
 
 def build_input(m: CloudVideoModel, image_uri: str, prompt: str, negative: str, duration: int,
@@ -187,21 +228,27 @@ async def _run_replicate(c: httpx.AsyncClient, m: CloudVideoModel, data: dict, k
     return url
 
 
+async def submit(c: httpx.AsyncClient, m: CloudVideoModel, data: dict, key: str, dest: Path,
+                 on_tick: Tick = None) -> None:
+    """Run a request on the model's provider and save the resulting MP4 at `dest`."""
+    run = _run_fal if m.provider == "fal" else _run_replicate
+    url = await run(c, m, data, key, on_tick)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    async with c.stream("GET", url, timeout=300) as r:
+        r.raise_for_status()
+        with dest.open("wb") as f:
+            async for chunk in r.aiter_bytes():
+                f.write(chunk)
+
+
 async def render(m: CloudVideoModel, image: Path, prompt: str, negative: str, want_s: float, dest: Path,
                  *, seed: Optional[int] = None, on_tick: Tick = None) -> dict:
     """Animate `image` with a cloud model and save the MP4 at `dest`. Returns timing/cost info."""
     key = require_key(m)
     duration = pick_duration(m, want_s)
-    data = build_input(m, image_data_uri(image), prompt, negative, duration, seed)
     t0 = time.monotonic()
     async with httpx.AsyncClient(timeout=120) as c:
-        run = _run_fal if m.provider == "fal" else _run_replicate
-        url = await run(c, m, data, key, on_tick)
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        async with c.stream("GET", url, timeout=300) as r:
-            r.raise_for_status()
-            with dest.open("wb") as f:
-                async for chunk in r.aiter_bytes():
-                    f.write(chunk)
+        data = build_input(m, await image_ref(c, m.provider, key, image), prompt, negative, duration, seed)
+        await submit(c, m, data, key, dest, on_tick)
     return {"seed": seed, "duration": duration, "usd": estimate_usd(m, want_s), "provider": m.provider,
             "seconds": round(time.monotonic() - t0, 1)}

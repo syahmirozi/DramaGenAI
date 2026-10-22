@@ -6,6 +6,7 @@ import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -97,7 +98,10 @@ export function VideoModeRadio({ value, onChange, disabled, id = "vm" }:
                   !m.available && "cursor-not-allowed opacity-60")}>
                 <RadioGroupItem id={`${id}-${m.key}`} value={m.key} disabled={!m.available && m.key !== value} className="mt-0.5" />
                 <span className="grid gap-1">
-                  <span className="font-medium">{m.label}</span>
+                  <span className="flex flex-wrap items-center gap-1.5 font-medium">
+                    {m.label}
+                    {m.scene && <Badge variant="secondary" className="text-[10px]">Scene · lip-sync</Badge>}
+                  </span>
                   <span className="text-xs text-muted-foreground">{modeHint(m)}</span>
                 </span>
               </Label>

@@ -71,13 +71,17 @@ async def test_fal_queue_flow(monkeypatch, tmp_path):
 
     def handler(req: httpx.Request):
         seen.append((req.method, str(req.url)))
-        if req.url.host == "cdn.fal.media":  # the key never goes to the file host
+        if req.url.host in ("cdn.fal.media", "storage.example"):  # the key never goes to file hosts
             assert "Authorization" not in req.headers
             return httpx.Response(200, content=b"MP4DATA")
         assert req.headers["Authorization"] == "Key fal-key"
+        if req.url.host == "rest.fal.ai":  # keyframe upload
+            assert req.url.params["storage_type"] == "gcs" and json.loads(req.content)["content_type"] == "image/jpeg"
+            return httpx.Response(200, json={"upload_url": "https://storage.example/put/1",
+                                             "file_url": "https://v3.fal.media/files/kf.jpg"})
         if req.method == "POST":
             body = json.loads(req.content)
-            assert body["image_url"].startswith("data:image/jpeg;base64,") and body["duration"] == "6"
+            assert body["image_url"] == "https://v3.fal.media/files/kf.jpg" and body["duration"] == "6"
             return httpx.Response(200, json={"request_id": "r1", "status_url": "https://queue.fal.run/x/requests/r1/status",
                                              "response_url": "https://queue.fal.run/x/requests/r1",
                                              "cancel_url": "https://queue.fal.run/x/requests/r1/cancel"})
@@ -93,7 +97,8 @@ async def test_fal_queue_flow(monkeypatch, tmp_path):
     info = await cloud_video.render(m, keyframe(tmp_path), "she turns", "blur", 4.2, dest, seed=7)
     assert dest.read_bytes() == b"MP4DATA"
     assert info["duration"] == 6 and info["usd"] == pytest.approx(0.27) and info["provider"] == "fal"
-    assert seen[0] == ("POST", "https://queue.fal.run/fal-ai/minimax/hailuo-02/standard/image-to-video")
+    assert ("PUT", "https://storage.example/put/1") in seen
+    assert ("POST", "https://queue.fal.run/fal-ai/minimax/hailuo-02/standard/image-to-video") in seen
 
 
 async def test_replicate_failure_is_readable(monkeypatch, tmp_path):

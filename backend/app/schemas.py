@@ -125,6 +125,8 @@ class Shot(BaseModel):
     clip: Optional[str] = None
     clip_seed: Optional[int] = None
     clip_model: Optional[str] = None   # video_mode that rendered `clip`
+    clip_offset_s: Optional[float] = None  # scene clips: where this shot starts inside `clip`
+    clip_audio: bool = False           # the clip carries this shot's dialogue (model-spoken, lip-synced)
 
 
 class Scene(BaseModel):
@@ -185,6 +187,10 @@ class CloudVideoModel(BaseModel):
     usd_per_s: float = Field(0.0, ge=0, description="price estimate per second of video")
     audio: bool = False
     hint: str = ""
+    # scene mode: one multi-shot clip per scene (or per <=max_scene_s chunk of it) with character sheets
+    # as references and the dialogue spoken by the model (lip-synced); see pipeline/scene_clips.py
+    scene_adapter: Optional[Literal["kling3", "seedance2_ref"]] = None
+    max_scene_s: int = Field(15, ge=3, le=60)
 
 
 class ProjectCreate(BaseModel):

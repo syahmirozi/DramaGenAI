@@ -52,11 +52,27 @@ def media_duration(path: Path) -> float:
 FILL = f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},setsar=1"
 
 
-def segment_from_clip(clip: Path, dur: float, dest: Path) -> None:
+def segment_from_clip(clip: Path, dur: float, dest: Path, offset: float | None = None) -> None:
+    """offset: the shot's window inside a scene clip (cut as is, held on the last frame if short)."""
+    if offset is not None:
+        vf = f"fps={FPS},{FILL},tpad=stop_mode=clone:stop_duration={dur:.2f}"
+        run([find_tool("ffmpeg"), "-y", "-v", "error", "-ss", f"{offset:.3f}", "-i", clip, "-vf", vf,
+             "-t", f"{dur:.3f}", "-an", *X264, dest])
+        return
     length = media_duration(clip)
     slow = min(MAX_SLOWDOWN, max(1.0, dur / length))
     vf = f"setpts={slow:.4f}*PTS,fps={FPS},{FILL},tpad=stop_mode=clone:stop_duration={dur:.2f}"
     run([find_tool("ffmpeg"), "-y", "-v", "error", "-i", clip, "-vf", vf, "-t", f"{dur:.3f}", "-an", *X264, dest])
+
+
+def clip_audio_window(clip: Path, offset: float, dur: float, dest: Path) -> bool:
+    """The scene clip's own sound for one shot window; False if the clip has no audio."""
+    try:
+        run([find_tool("ffmpeg"), "-y", "-v", "error", "-ss", f"{offset:.3f}", "-t", f"{dur:.3f}", "-i", clip,
+             "-vn", "-ac", "2", "-ar", "48000", dest])
+        return dest.is_file() and dest.stat().st_size > 1000
+    except RuntimeError:
+        return False
 
 
 KB_MOVES = [
@@ -86,10 +102,19 @@ def ass_time(t: float) -> str:
     return f"{h}:{m:02d}:{s:02d}.{cs:02d}"
 
 
-def build_timeline(shots: list[Shot]) -> list[tuple[float, float, Path | str, str]]:
-    """(start, end, audio rel path, text) for every voiced line."""
+def build_timeline(shots: list[Shot], spoken: frozenset[str] = frozenset()) -> list[tuple[float, float, Path | str | None, str]]:
+    """(start, end, audio rel path, text) for every voiced line. Shots in `spoken` get their dialogue from
+    the clip itself: their lines become subtitles spread over the shot (no audio)."""
     events, t = [], 0.0
     for shot in shots:
+        if shot.id in spoken:
+            lines = [ln for ln in shot.dialogue if ln.text]
+            span = max(0.5, shot.duration_s - LEAD_IN_S)
+            for i, ln in enumerate(lines):
+                s0 = t + LEAD_IN_S + span * i / len(lines)
+                events.append((s0, s0 + span / len(lines), None, ln.text))
+            t += shot.duration_s
+            continue
         cursor = t + LEAD_IN_S
         for ln in shot.dialogue:
             if ln.audio and ln.audio_s:
@@ -114,7 +139,7 @@ Style: Default,Arial,68,&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,-1,0,0,0,100
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
     rows = [f"Dialogue: 0,{ass_time(s)},{ass_time(e)},Default,,0,0,0,,{txt.replace(chr(10), ' ')}"
-            for s, e, _, txt in events]
+            for s, e, _, txt in events if txt]
     path.write_text(head + "\n".join(rows) + "\n", encoding="utf-8")
 
 
@@ -122,6 +147,7 @@ def mix_audio(events, total: float, pdir: Path, music: Path | None, dest: Path) 
     ffmpeg = find_tool("ffmpeg")
     args = [ffmpeg, "-y", "-v", "error", "-f", "lavfi", "-t", f"{total:.3f}", "-i", "anullsrc=r=48000:cl=stereo"]
     filters, labels = [], ["[0:a]"]
+    events = [e for e in events if e[2]]  # subtitle-only events carry no audio
     for i, (start, _, rel, _) in enumerate(events, 1):
         args += ["-i", pdir / rel]
         ms = int(start * 1000)
@@ -147,16 +173,22 @@ def _assemble_sync(project: Project, progress_sync) -> str:
     if not shots or not all(s.keyframe for s in shots):
         raise ValueError("every shot needs a keyframe before assembly")
 
-    segs = []
+    segs, spoken, clip_sound, t = [], set(), [], 0.0
     for i, shot in enumerate(shots):
         progress_sync(f"Rendering {shot.id} ({i + 1}/{len(shots)})", 0.8 * i / len(shots))
         seg = work / f"seg_{shot.id}.mp4"
         use_clip = project.video_mode != "kenburns" and shot.clip and (pdir / shot.clip).exists()
         if use_clip:
-            segment_from_clip(pdir / shot.clip, shot.duration_s, seg)
+            segment_from_clip(pdir / shot.clip, shot.duration_s, seg, shot.clip_offset_s)
+            if shot.clip_audio and shot.clip_offset_s is not None:
+                wav = work / f"aud_{shot.id}.wav"
+                if clip_audio_window(pdir / shot.clip, shot.clip_offset_s, shot.duration_s, wav):
+                    spoken.add(shot.id)
+                    clip_sound.append((t, t + shot.duration_s, wav, ""))
         else:
             segment_from_image(pdir / shot.keyframe, shot.duration_s, seg, i)
         segs.append(seg)
+        t += shot.duration_s
 
     progress_sync("Joining shots", 0.82)
     (work / "concat.txt").write_text("".join(f"file '{s.name}'\n" for s in segs), encoding="utf-8")
@@ -165,9 +197,9 @@ def _assemble_sync(project: Project, progress_sync) -> str:
 
     progress_sync("Mixing audio", 0.86)
     total = sum(s.duration_s for s in shots)
-    events = build_timeline(shots)
+    events = build_timeline(shots, frozenset(spoken))
     music = pdir / project.music if project.music and (pdir / project.music).exists() else None
-    mix_audio(events, total, pdir, music, work / "audio.m4a")
+    mix_audio(events + clip_sound, total, pdir, music, work / "audio.m4a")
     write_ass(events, work / "subs.ass")
 
     progress_sync("Burning subtitles", 0.9)

@@ -66,6 +66,7 @@ class VideoModeInfo(BaseModel):
     usd_per_s: Optional[float] = None
     available: bool = True         # cloud: provider key is set
     audio: bool = False
+    scene: bool = False            # cloud scene mode: one clip per scene, dialogue spoken by the model
 
 
 def video_modes(s: Optional[settings_store.Settings] = None) -> dict[str, VideoModeInfo]:
@@ -78,7 +79,7 @@ def video_modes(s: Optional[settings_store.Settings] = None) -> dict[str, VideoM
     for m in cloud_video.models(s).values():
         out[m.key] = VideoModeInfo(key=m.key, label=m.label, kind="cloud", provider=m.provider,
                                    hint=m.hint, usd_per_s=m.usd_per_s, available=bool(s.cloud_key(m.provider)),
-                                   audio=m.audio)
+                                   audio=m.audio, scene=bool(m.scene_adapter))
     return out
 
 
@@ -97,6 +98,8 @@ async def render_clip(project: Project, shot: Shot, model_key: str, comfy: Comfy
     """Render one clip with a given model into the project folder. Returns timing info."""
     pdir = storage.project_dir(project.id)
     cloud = cloud_video.models().get(model_key)
+    if cloud and cloud.scene_adapter:
+        raise ValueError(f"{cloud.label} renders whole scenes; compare it on an episode instead of per shot")
     if cloud and model_key not in VIDEO_MODELS:
         seed = seed or new_seed()
         return await cloud_video.render(cloud, pdir / shot.keyframe, motion_prompt(shot, char_map(project)), NEGATIVE,
@@ -120,6 +123,9 @@ async def generate_clips(project: Project, shot_ids: Optional[list[str]] = None,
     cloud = None if key in VIDEO_MODELS else cloud_video.models().get(key)
     if key not in VIDEO_MODELS and not cloud:
         raise ValueError(f"video mode {key!r} doesn't render clips")
+    if cloud and cloud.scene_adapter:  # one clip per scene with references + spoken dialogue
+        from . import scene_clips
+        return await scene_clips.generate(project, cloud, shot_ids, progress=progress)
     comfy = comfy or Comfy()
     shots = [s for s in pick_shots(project, shot_ids) if s.keyframe]
     if not shots:
@@ -156,4 +162,5 @@ async def generate_clips(project: Project, shot_ids: Optional[list[str]] = None,
             if cloud:
                 m.update(provider=cloud.provider, usd=info["usd"], clip_s=info["duration"])
         shot.clip, shot.clip_seed, shot.clip_model = rel, seed, key
+        shot.clip_offset_s, shot.clip_audio = None, False
         storage.save(project)

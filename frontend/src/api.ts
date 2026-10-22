@@ -7,6 +7,7 @@ export type VideoMode = string;
 export interface VideoModeInfo {
   key: VideoMode; label: string; kind: "pan" | "local" | "cloud"; hint: string;
   provider?: "fal" | "replicate" | null; usd_per_s?: number | null; available: boolean; audio: boolean;
+  scene?: boolean;   // one clip per scene, sheets as references, dialogue spoken by the model
 }
 
 /** Shown until the live list has loaded. */
@@ -47,6 +48,7 @@ export interface Shot {
   id: string; shot_type: string; characters: string[]; visual: string; motion: string;
   dialogue: Line[]; duration_s: number; keyframe?: string | null; keyframe_seed?: number | null;
   qc_score?: number | null; qc_notes?: string | null; clip?: string | null; clip_seed?: number | null; clip_model?: string | null;
+  clip_offset_s?: number | null; clip_audio?: boolean;   // scene clips: window start, model-spoken dialogue
 }
 export interface Scene {
   id: string; location: string; time_of_day: string; mood: string; shots: Shot[];
@@ -119,6 +121,7 @@ export interface CloudVideoModel {
   key: string; label: string; provider: CloudProvider; endpoint: string; image_field: string; durations: number[];
   duration_field?: string | null; duration_fmt: string; negative_field?: string | null; seed_field?: string | null;
   extra: Record<string, unknown>; usd_per_s: number; audio: boolean; hint: string;
+  scene_adapter?: "kling3" | "seedance2_ref" | null; max_scene_s?: number;
 }
 
 export interface Settings {

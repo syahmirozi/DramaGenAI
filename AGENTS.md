@@ -50,6 +50,7 @@ Episode scripts use the bible + a recap of earlier episodes + this and the next 
 | `wan5b` | Wan 2.2 TI2V 5B fp8, 12 steps (default) | 480×864 @24 (capped 3 s) | ~4 min |
 | `wan14b` | Wan 2.2 I2V A14B GGUF Q4_K_S ×2 + Lightning 4-step LoRAs | 480×864 @16 | ~8 min |
 | `ltx23` | LTX-2.3 distilled Q4_K_M GGUF + Gemma-3 12B GGUF, 2-stage (x2 latent upscale), **with audio** | 576×1024 @24 | ~7 min |
+| `fal_kling3_scene`, `fal_seedance2_scene` | **Cloud scene mode** (`pipeline/scene_clips.py`): one clip per scene (chunks ≤15 s), character sheets as references, dialogue spoken by the model with lip-sync; shots point at their window (`clip_offset_s`), assembly uses the clip's audio (`clip_audio`) | 720p | paid per clip |
 | `fal_*`, custom | **Cloud** (`cloud_video.py`): fal.ai / Replicate, e.g. Seedance 2.0, Kling 3.0, Veo 3.1 Fast, Hailuo 02; custom models from Settings | provider's | ~1–3 min, paid per clip |
 
 Legacy value `"wan"` is aliased to `wan5b` in `schemas.py`. `video_mode` is any key from `motion.video_modes()` (checked on requests, not on stored projects). Cloud jobs check the provider key and the per-job budget before the first request.

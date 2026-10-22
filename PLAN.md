@@ -238,6 +238,15 @@ Idea from a micro-drama workflow video (OpenArt "Microdrama Kit"): build every c
 - **Prototype (Fate's Mirror s08, Rafaela + Ash, same seeds):** old prompts swapped skin/hair/outfit colours between the two; with region prompts both match their sheets. Page: `projects/7ce8c6a6bf/episodes/ep01/sheet_test/`. Solo shots (s09) now wear the sheet outfit (red shirt, leather armor, green cape). **Weak spots:** adult + toddler in one medium shot (s16) merges into one person wearing the toddler's overalls; three-person shots (s14) drop the smallest person. Both are next on the list (mask sizes by age/shot type, or the cloud scene mode with real reference inputs).
 - Locations: matched by normalized scene name into `series.locations`, tags + an empty wide plate (`locations/<id>_<seed>.png`). Series UI: Characters (sheet strip, tags, looks) and Places tabs; the script editor picks a look per character per scene.
 
+## 7h. Cloud scene mode (2026-10-23, not live-tested yet)
+
+The second half of the video's workflow: generate a whole scene per request with the sheets attached, and let the model speak the dialogue.
+
+- `pipeline/scene_clips.py`: scenes split into chunks of ≤15 s (whole-second shot windows). **Kling 3 Pro** (`fal_kling3_scene`): start image = the chunk's first keyframe, each person an `element` (frontal = sheet face, references = front/back), one `multi_prompt` entry per shot, names replaced by `@ElementN`, lines as `@Element1 says (angry): "…"`. **Seedance 2.0 reference-to-video** (`fal_seedance2_scene`): ≤9 `image_urls` (opening keyframe, each person's front view, location plate) and one prompt with `Shot n (a-bs)` timings.
+- Images go to fal storage (`rest.fal.ai/storage/upload/initiate?storage_type=gcs`, same as the official client) instead of data URIs; inline fallback if the upload fails.
+- Shots keep `clip`, `clip_offset_s`, `clip_audio`; assembly cuts each window and mixes the clip's sound instead of Kokoro (lines stay as subtitles). Budget is checked per job before any request.
+- Schemas checked against fal's OpenAPI (2026-10-23). Mocked tests only; first live run is pending the user's go-ahead.
+
 ## 8. Decisions
 
 | Topic | Decision |
