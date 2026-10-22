@@ -235,7 +235,7 @@ Idea from a micro-drama workflow video (OpenArt "Microdrama Kit"): build every c
 - **Tags:** one LLM call turns appearance/wardrobe/location text into short image-model tags (Danbooru-style for anime); falls back to the description phrases.
 - **Keyframes:** a short global prompt (count tags, shot type, action, location tags) + one region prompt per person in their strip (`ConditioningSetMask`), face IPA from the sheet face and outfit IPA (Plus, 0.35) from the sheet front, both from 30% of the steps.
 - **QC:** qwen2.5vl also gets each person's front view and lists who is off-model; that caps the score below the retry threshold.
-- **Prototype (Fate's Mirror s08, Rafaela + Ash, same seeds):** old prompts swapped skin/hair/outfit colours between the two; with region prompts both match their sheets. Page: `projects/7ce8c6a6bf/episodes/ep01/sheet_test/`.
+- **Prototype (Fate's Mirror s08, Rafaela + Ash, same seeds):** old prompts swapped skin/hair/outfit colours between the two; with region prompts both match their sheets. Page: `projects/7ce8c6a6bf/episodes/ep01/sheet_test/`. Solo shots (s09) now wear the sheet outfit (red shirt, leather armor, green cape). **Weak spots:** adult + toddler in one medium shot (s16) merges into one person wearing the toddler's overalls; three-person shots (s14) drop the smallest person. Both are next on the list (mask sizes by age/shot type, or the cloud scene mode with real reference inputs).
 - Locations: matched by normalized scene name into `series.locations`, tags + an empty wide plate (`locations/<id>_<seed>.png`). Series UI: Characters (sheet strip, tags, looks) and Places tabs; the script editor picks a look per character per scene.
 
 ## 8. Decisions
