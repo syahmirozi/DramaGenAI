@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { BookOpen, Clapperboard, ImageIcon, LoaderCircle, Rocket, Sparkles, Users } from "lucide-react";
+import { BookOpen, Clapperboard, ImageIcon, LoaderCircle, MapPin, Rocket, Sparkles, Users } from "lucide-react";
 import { api, seriesFileUrl, SeriesDetail } from "@/api";
 import { JobBar } from "@/components/JobBar";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -17,6 +17,7 @@ import { href } from "@/lib/router";
 import { CoverImage } from "./CoverImage";
 import { CoverTab } from "./CoverTab";
 import { EpisodesTab } from "./EpisodesTab";
+import { LocationsTab } from "./LocationsTab";
 import { SeriesCharactersTab } from "./SeriesCharactersTab";
 import { modeLabel, toastError, errText } from "./shared";
 import { StoryTab } from "./StoryTab";
@@ -112,6 +113,7 @@ export function SeriesDetailView({ sid }: { sid: string }) {
             <TabsTrigger value="episodes"><Clapperboard className="hidden sm:block" />Episodes</TabsTrigger>
             <TabsTrigger value="story"><BookOpen className="hidden sm:block" />Story</TabsTrigger>
             <TabsTrigger value="characters"><Users className="hidden sm:block" />Characters</TabsTrigger>
+            <TabsTrigger value="locations"><MapPin className="hidden sm:block" />Places</TabsTrigger>
             <TabsTrigger value="cover"><ImageIcon className="hidden sm:block" />Cover</TabsTrigger>
           </TabsList>
           <TabsContent value="episodes" className="pt-2"><EpisodesTab series={series} epJobs={epJobs} /></TabsContent>
@@ -121,6 +123,9 @@ export function SeriesDetailView({ sid }: { sid: string }) {
           </TabsContent>
           <TabsContent value="characters" forceMount className="pt-2 data-[state=inactive]:hidden">
             <SeriesCharactersTab series={series} busy={busy} onSaved={setSeries} />
+          </TabsContent>
+          <TabsContent value="locations" forceMount className="pt-2 data-[state=inactive]:hidden">
+            <LocationsTab series={series} busy={busy} onSaved={setSeries} />
           </TabsContent>
           <TabsContent value="cover" className="pt-2"><CoverTab series={series} busy={busy} onSaved={setSeries} /></TabsContent>
         </Tabs>

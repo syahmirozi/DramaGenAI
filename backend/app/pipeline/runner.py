@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import Optional
 
 from .. import storage
-from . import assemble, motion, script, series, visuals, voice
+from . import assemble, motion, script, series, sheets, visuals, voice
 from .common import Progress, scaled
 
 STAGES = ("script", "portraits", "keyframes", "voices", "clips", "assemble", "all")
@@ -28,8 +28,9 @@ async def run_stage(project_id: str, stage: str, progress: Progress, *,
     elif stage == "portraits":
         await visuals.generate_portraits(project, char_ids, progress=progress)
     elif stage == "keyframes":
-        if project.series_id:  # same faces across episodes: series portraits first
-            await series.ensure_episode_portraits(project, shot_ids, progress=scaled(progress, 0, 0.1))
+        if project.series_id:  # same looks across episodes: series sheets + locations first
+            await sheets.ensure_episode_refs(project, shot_ids, progress=scaled(progress, 0, 0.1))
+            project = storage.load(project_id)
         await visuals.generate_keyframes(project, shot_ids, progress=progress, qc=qc)
     elif stage == "voices":
         await voice.generate_voices(project, shot_ids, progress=progress)
@@ -55,7 +56,7 @@ async def run_all(project, progress: Progress) -> None:
         await voice.generate_voices(project, missing_voice, progress=scaled(progress, 0.05, 0.08))
     missing_kf = [s.id for s in shots if not s.keyframe]
     if missing_kf and project.series_id:
-        await series.ensure_episode_portraits(project, missing_kf, progress=scaled(progress, 0.08, 0.1))
+        await sheets.ensure_episode_refs(project, missing_kf, progress=scaled(progress, 0.08, 0.1))
     if missing_kf:
         await visuals.generate_keyframes(project, missing_kf,
                                          progress=scaled(progress, 0.08, 0.3 if wan else 0.85))

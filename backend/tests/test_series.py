@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 
 from app import config, metrics, ollama_client, storage
 from app.jobs import manager
-from app.pipeline import runner, script, series as sp
+from app.pipeline import runner, script, series as sp, sheets
 from app.schemas import (Character, OutlineDraft, ProjectCreate, SeriesCreate, ShotListDraft)
 
 MIA = {"id": "c1", "name": "Mia Chen", "gender": "female", "age": 24, "role": "heroine", "personality": "proud",
@@ -217,7 +217,9 @@ async def test_series_portraits_and_cover():
     assert "watermark" in neg
     assert "Mia" not in s.cover_prompt and "key art poster" in s.cover_prompt
     stages = [r["stage"] for r in metrics.read() if r["type"] == "step"]
-    assert stages.count("portraits") == 2 and "cover" in stages
+    assert stages.count("sheets") == 6 and "cover" in stages   # face, front, back per character
+    assert all(c.sheet.keys() >= {"face", "front", "back"} and c.portrait == c.sheet["face"] for c in s.characters)
+    assert all(c.body_tags and c.outfit_tags for c in s.characters)  # LLM unavailable: from the descriptions
 
 
 # ---------- episodes ----------
@@ -302,7 +304,7 @@ async def test_runner_dispatch(monkeypatch):
     assert storage.load(p.id).story.title == "Rain Check"
 
 
-async def test_ensure_episode_portraits_keeps_overrides():
+async def test_ensure_episode_refs_keeps_overrides():
     s = await outlined(2)
     ep = add_episode(s, 1, story_synopsis="x")
     pdir = storage.project_dir(ep.id)
@@ -313,8 +315,8 @@ async def test_ensure_episode_portraits_keeps_overrides():
         sh.characters = ["c1", "c2"]
     storage.save(ep)
     comfy = FakeComfy()
-    await sp.ensure_episode_portraits(ep, comfy=comfy)
-    assert len(comfy.workflows) == 1                     # only c1, rendered at series level
+    await sheets.ensure_episode_refs(ep, comfy=comfy)
+    assert len(comfy.workflows) == 3                     # only c1's sheet (face, front, back), at series level
     sc = storage.load_series(s.id).characters[0]
     assert sc.portrait and (storage.series_dir(s.id) / sc.portrait).is_file()
     ep = storage.load(ep.id)

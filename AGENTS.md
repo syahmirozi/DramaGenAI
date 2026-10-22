@@ -23,8 +23,8 @@ flowchart LR
 | Stage | File | Engine | Output |
 |---|---|---|---|
 | script | `script.py` | Ollama (or OpenAI); 2 schema-constrained calls (outline+beats → shot list) with issue-feedback retries | `Story` in project.json |
-| portraits | `visuals.py` | SDXL (RealVisXL realistic / Animagine anime) | `characters/<id>_<seed>.png` |
-| keyframes | `visuals.py` | SDXL + IPAdapter Plus-Face (strip masks per person) + qwen2.5vl QC, retry ≤2 | `keyframes/<shot>_<seed>.png` |
+| portraits (sheets) | `sheets.py` | LLM tags, then SDXL: face close-up → full-body front (face IPA) → back (outfit IPA) + side-by-side composite, per character look | `characters/<cid>_<look>_<view>_<seed>.png` |
+| keyframes | `visuals.py` | SDXL + per-person region prompts (tags) + IPAdapter face (sheet face) and outfit (sheet front) in strip masks, from 30% of the steps; collage check; qwen2.5vl QC incl. identity vs the sheet, retry ≤2 | `keyframes/<shot>_<seed>.png` |
 | voices | `voice.py` | Kokoro (CPU) | `audio/<shot>_<n>.wav` |
 | clips | `motion.py` | Video model from `VIDEO_MODELS` (see below) | `clips/<shot>_<model>_<seed>.mp4` |
 | assemble | `assemble.py` | ffmpeg: per-shot segments → concat → voice timeline + ASS subtitles + optional music | `output/<timestamp>.mp4` |
@@ -40,7 +40,7 @@ projects/<sid>/series.json                   bible: title, synopsis, storyline (
 projects/<sid>/episodes/epNN/project.json    episode = normal Project, id "<sid>-epNN" (storage.project_dir resolves it)
 ```
 
-Episode scripts use the bible + a recap of earlier episodes + this and the next plan; characters/voices come from the series, and series portraits are copied into the episode. Every stage writes `metrics.step(...)` records to `data/metrics.jsonl` (Analytics page).
+Episode scripts use the bible + a recap of earlier episodes + this and the next plan; characters/voices come from the series. Reference sheets and location plates live at series level (`characters/`, `locations/`) and are copied into the episode before keyframes (`sheets.ensure_episode_refs`). Characters have `looks` (outfit/age variants); a scene picks one per character (`Scene.looks`). Scenes link to series `locations` by normalized name. Every stage writes `metrics.step(...)` records to `data/metrics.jsonl` (Analytics page).
 
 ### Video modes (`project.video_mode`)
 

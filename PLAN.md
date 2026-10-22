@@ -227,6 +227,17 @@ Built with 4 parallel sub-agents against a shared contract (schemas, storage, me
 
 **Cloud video providers:** `cloud_video.py`. fal.ai queue API (one key for Seedance 2.0, Kling 3.0 Pro / 2.5 Turbo, Veo 3.1 Fast, Hailuo 02) and Replicate predictions API. OpenArt has no public API (it only has chat connectors). Keyframe sent as a JPEG data URI; result MP4 downloaded without the key. Custom endpoints can be added in Settings (model id, image input name, lengths, duration format, extra JSON). Per-job budget (default $5) is checked against the estimate before the first request; cancelling a job cancels the provider request. `video_mode` is now any registered key (strict on requests, lenient on stored projects). `GET /api/video-models` feeds every picker. Compare works with cloud keys too (`--models ltx23,fal_kling3`).
 
+## 7g. Reference sheets: characters, looks, locations (2026-10-22)
+
+Idea from a micro-drama workflow video (OpenArt "Microdrama Kit"): build every character, outfit and place once as a reference sheet and attach it to every shot.
+
+- **Sheets** (`pipeline/sheets.py`): per character look a face close-up (identity anchor, also the portrait), a full-body front view rendered with the face as IPAdapter ref, a back view with the front as IPAdapter Plus ref, and a side-by-side composite. **Looks** = outfit/age variants (flashback outfit, Leon as a toddler) chosen per scene.
+- **Tags:** one LLM call turns appearance/wardrobe/location text into short image-model tags (Danbooru-style for anime); falls back to the description phrases.
+- **Keyframes:** a short global prompt (count tags, shot type, action, location tags) + one region prompt per person in their strip (`ConditioningSetMask`), face IPA from the sheet face and outfit IPA (Plus, 0.35) from the sheet front, both from 30% of the steps.
+- **QC:** qwen2.5vl also gets each person's front view and lists who is off-model; that caps the score below the retry threshold.
+- **Prototype (Fate's Mirror s08, Rafaela + Ash, same seeds):** old prompts swapped skin/hair/outfit colours between the two; with region prompts both match their sheets. Page: `projects/7ce8c6a6bf/episodes/ep01/sheet_test/`.
+- Locations: matched by normalized scene name into `series.locations`, tags + an empty wide plate (`locations/<id>_<seed>.png`). Series UI: Characters (sheet strip, tags, looks) and Places tabs; the script editor picks a look per character per scene.
+
 ## 8. Decisions
 
 | Topic | Decision |

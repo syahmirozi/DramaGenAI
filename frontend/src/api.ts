@@ -28,6 +28,19 @@ export interface Character {
   id: string; name: string; gender: "female" | "male"; age: number; role: string;
   personality: string; appearance: string; wardrobe: string; voice: string;
   portrait?: string | null; portrait_seed?: number | null; introduced_in?: number | null;
+  body_tags?: string; outfit_tags?: string;
+  sheet?: Partial<Record<SheetView, string>>; sheet_seed?: number | null;
+  looks?: Look[];
+}
+export type SheetView = "face" | "front" | "back" | "sheet";
+/** Outfit/age variant of a character with its own reference sheet ("default" = the character's own wardrobe). */
+export interface Look {
+  id: string; name: string; wardrobe: string; appearance?: string | null;
+  body_tags?: string; outfit_tags?: string; sheet?: Partial<Record<SheetView, string>>; sheet_seed?: number | null;
+}
+/** A place reused across scenes; the plate is an empty wide shot. */
+export interface Location {
+  id: string; name: string; description: string; tags: string; plate?: string | null; plate_seed?: number | null;
 }
 export interface Line { character_id: string; text: string; emotion: string; audio?: string | null; audio_s?: number | null }
 export interface Shot {
@@ -35,7 +48,10 @@ export interface Shot {
   dialogue: Line[]; duration_s: number; keyframe?: string | null; keyframe_seed?: number | null;
   qc_score?: number | null; qc_notes?: string | null; clip?: string | null; clip_seed?: number | null; clip_model?: string | null;
 }
-export interface Scene { id: string; location: string; time_of_day: string; mood: string; shots: Shot[] }
+export interface Scene {
+  id: string; location: string; time_of_day: string; mood: string; shots: Shot[];
+  location_id?: string | null; looks?: Record<string, string>;   // character id -> look id
+}
 export interface Story {
   title: string; logline: string; synopsis: string; hook: string; twist: string; cliffhanger: string;
   beats: string[]; characters: Character[]; scenes: Scene[];
@@ -63,6 +79,7 @@ export interface Series extends SeriesCreate {
   title?: string | null; logline: string; synopsis: string;
   characters: Character[]; storyline: EpisodePlan[];
   cover?: string | null; cover_seed?: number | null; cover_prompt?: string | null;
+  locations?: Location[];
 }
 export interface EpisodeSummary {
   id: string; number: number; title: string; video_mode: VideoMode; has_script: boolean;
@@ -72,10 +89,12 @@ export interface EpisodeSummary {
 export interface SeriesDetail extends Series { episodes: EpisodeSummary[] }
 export type SeriesUpdate = Partial<Pick<Series,
   "title" | "logline" | "synopsis" | "genre" | "style" | "episode_count" | "episode_seconds" | "video_mode" |
-  "characters" | "storyline" | "cover" | "cover_prompt">>;
-export type SeriesStage = "outline" | "portraits" | "cover" | "extend";
+  "characters" | "storyline" | "cover" | "cover_prompt" | "locations">>;
+export type SeriesStage = "outline" | "portraits" | "cover" | "extend" | "locations" | "tags";
 export interface SeriesRunRequest {
-  char_ids?: string[];        // portraits: only these characters
+  char_ids?: string[];        // portraits: only these characters (default look)
+  looks?: [string, string][]; // portraits: (character id, look id) sheets instead
+  loc_ids?: string[];         // locations: only these plates
   prompt?: string;            // cover: custom prompt (default: built from the bible)
   use_characters?: boolean;   // cover: feed lead portraits through IPAdapter
   count?: number;             // extend: how many episode plans to add

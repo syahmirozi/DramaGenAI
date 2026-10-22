@@ -35,6 +35,7 @@ flowchart TD
 | — | Series + episodes | ✅ Built (needs API restart) | Series bible, storyline, shared characters, cover; episodes in `projects/<sid>/episodes/epNN/` |
 | — | Analytics + Publish pages, shadcn UI | ✅ Built (needs UI build + API restart) | Dock: Series · Analytics · Publish · Settings |
 | — | Keyframe collage fix | ✅ Built (needs API restart) | IPAdapter starts at 30%, panel negatives, pixel collage check + re-roll, VLM `panels` cap |
+| — | Reference sheets (characters, looks, locations) | ✅ Built (needs deploy) | Face/front/back sheet per look, outfit/age looks per scene, location plates, image-model tags, regional prompts per person, identity QC |
 | — | Cloud video providers | ✅ Built (needs deploy) | fal.ai + Replicate; Seedance 2.0, Kling 3.0/2.5, Veo 3.1 Fast, Hailuo 02, custom models; keys + budget in Settings |
 | 6 | n8n automation | ⬜ Optional | Batch/scheduled generation, auto-posting |
 
@@ -80,8 +81,10 @@ flowchart TD
 
 | Priority | Item | Notes |
 |---|---|---|
-| High | **Character consistency in keyframes** | Per-character SDXL tag lines (short, first), regional prompts per person (ConditioningSetMask) + IPAdapter Plus for outfit/hair, identity check against the portrait in QC; ages per episode (Leon is a baby in EP1 but 12 in the bible) |
-| High | **Multi-person shots drop people** | Regional prompting; Kling 3 `elements` (character refs) on the cloud path |
+| High | **Cloud scene mode** (Phase B of reference sheets) | One multi-shot clip per scene with character sheets + location plate as references and lip-synced dialogue (Kling 3 `elements` + `multi_prompt`, Seedance refs); assembly uses the clip's own audio |
+| High | **Video editor on the Publish page** | Text/captions, filters, transitions, cut/trim/slow-mo, freeze-frame ending; edit list rendered with ffmpeg |
+| Medium | Props sheets | Recurring objects (pendant, car) as reference images, like locations |
+| Medium | Multi-person shots still drop a person at times | Regional prompts help; three-person shots are the weak spot |
 | High | **Lip-synced dialogue (InfiniteTalk)** | Kijai ComfyUI-WanVideoWrapper; Wan 2.1 I2V 14B Q4 GGUF + InfiniteTalk adapter + wav2vec2; drives mouths from our Kokoro WAVs. Multi variant for 2 speakers |
 | High | **Mix LTX-generated audio** (ambience/SFX) under dialogue in assembly | `assemble.segment_from_clip` currently drops clip audio (`-an`) |
 | Medium | After RAM ≥32 GB: **LTX-2.5** (unsloth Q4_K_M 13.6 GB + Gemma-4 int8 encoder 15.4 GB) | Gated community Gemma-4 GGUF exists (needs a ComfyUI-GGUF patch) |

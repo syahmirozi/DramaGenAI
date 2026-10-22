@@ -271,28 +271,12 @@ def _checkpoint(style: str) -> str:
 async def generate_portraits(series: Series, char_ids: Optional[list[str]] = None, *,
                              comfy: Optional[Comfy] = None, progress: Progress = noop_progress,
                              only_missing: bool = False) -> list[str]:
-    """Series-level portraits -> <series>/characters/<cid>_<seed>.png. Returns the ids rendered."""
-    comfy = comfy or Comfy()
-    sdir = storage.series_dir(series.id)
-    targets = [c for c in series.characters
-               if (char_ids is None or c.id in char_ids)
-               and not (only_missing and c.portrait and (sdir / c.portrait).is_file())]
-    if not targets:
-        return []
-    await Ollama().unload()  # free the script model's VRAM for SDXL
-    for i, c in enumerate(targets):
-        await progress(f"Portrait {c.name} ({i + 1}/{len(targets)})", i / len(targets))
-        seed = new_seed()
-        wf = workflows.portrait(series.style, visuals.portrait_prompt(c, series.style), seed,
-                                f"dramagen/{series.id}/portrait_{c.id}")
-        with metrics.timed("portraits", series.id, model=_checkpoint(series.style), item=c.id, seed=seed):
-            files = await comfy.run(wf)
-            rel = f"characters/{c.id}_{seed}.png"
-            await comfy.download(files[0], sdir / rel)
-        c.portrait, c.portrait_seed = rel, seed
-        storage.save_series(series)
-    await progress("Portraits ready", 1.0)
-    return [c.id for c in targets]
+    """Series-level character sheets for the default look (face close-up = portrait).
+    Returns the ids rendered."""
+    from . import sheets
+    targets = [(c.id, sheets.DEFAULT) for c in series.characters if char_ids is None or c.id in char_ids]
+    done = await sheets.generate_sheets(series, targets, only_missing=only_missing, comfy=comfy, progress=progress)
+    return [cid for cid, _ in done]
 
 
 def cover_prompt(series: Series, leads: list[Character]) -> str:
@@ -471,35 +455,11 @@ async def generate_episode_script(project: Project, llm=None, progress: Progress
                         if c.id in {x.id for x in series.characters} or c.introduced_in != n]
     known = {c.id for c in fresh.characters}
     fresh.characters += [c for c in new_chars if c in used and c.id not in known]
+    from . import sheets
+    sheets.match_locations(fresh, project.model_copy(update={"story": story}))  # scenes -> series locations
     storage.save_series(fresh)
     await progress(f"Script ready: {sum(len(s.shots) for s in story.scenes)} shots, ~{story.duration_s}s", 1.0)
     return story
-
-
-async def ensure_episode_portraits(project: Project, shot_ids: Optional[list[str]] = None, *,
-                                   comfy: Optional[Comfy] = None, progress: Progress = noop_progress) -> None:
-    """Before keyframes: characters in these shots that lack an episode portrait get the series one
-    (rendered at series level first if missing). Episode overrides are kept."""
-    if not project.series_id or not project.story:
-        return
-    series = storage.load_series(project.series_id)
-    by_id = {c.id: c for c in series.characters}
-    shots = [s for sc in project.story.scenes for s in sc.shots if shot_ids is None or s.id in shot_ids]
-    needed = {cid for s in shots for cid in s.characters}
-    pdir = storage.project_dir(project.id)
-    lacking = [c for c in project.story.characters
-               if c.id in needed and c.id in by_id and not (c.portrait and (pdir / c.portrait).is_file())]
-    if not lacking:
-        return
-    missing = [c.id for c in lacking if not (by_id[c.id].portrait and
-                                             (storage.series_dir(series.id) / by_id[c.id].portrait).is_file())]
-    if missing:
-        await generate_portraits(series, missing, comfy=comfy, only_missing=True, progress=progress)
-    for c in lacking:
-        sc = by_id[c.id]
-        if copy_portrait(series, sc, project):
-            c.portrait, c.portrait_seed = sc.portrait, sc.portrait_seed
-    storage.save(project)
 
 
 def sync_characters(project: Project) -> Project:

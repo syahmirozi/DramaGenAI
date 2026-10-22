@@ -14,19 +14,21 @@ from pydantic import BaseModel, Field
 from . import storage
 from .deps import ensure_idle, jobs, load_project, load_series
 from .jobs import Job
-from .pipeline import series as series_pipe
+from .pipeline import series as series_pipe, sheets
 from .schemas import (EpisodeCreate, EpisodeSummary, Project, ProjectCreate, PublishMeta, Series, SeriesCreate,
                       SeriesDetail, SeriesUpdate)
 
 router = APIRouter(tags=["series"])
 
-SERIES_STAGES = ("outline", "portraits", "cover", "extend")
+SERIES_STAGES = ("outline", "portraits", "cover", "extend", "locations", "tags")
 COVER_EXTS = ("png", "jpg", "jpeg", "webp")
 COVER_MAX_BYTES = 15 * 1024 * 1024
 
 
 class SeriesRunRequest(BaseModel):
-    char_ids: Optional[list[str]] = None     # portraits: only these characters
+    char_ids: Optional[list[str]] = None     # portraits: only these characters (default look)
+    looks: Optional[list[tuple[str, str]]] = None  # portraits: (character id, look id) sheets instead
+    loc_ids: Optional[list[str]] = None      # locations: only these plates
     prompt: Optional[str] = None             # cover: custom prompt (default: built from the bible)
     use_characters: bool = True              # cover: lead portraits through IPAdapter
     count: int = Field(4, ge=1, le=30)       # extend: how many episode plans to add
@@ -106,7 +108,7 @@ def run_series(sid: str, stage: str, req: Optional[SeriesRunRequest] = None):
     ensure_idle(sid)
     series = load_series(sid)
     req = req or SeriesRunRequest()
-    if stage in ("portraits", "extend") and not series.characters:
+    if stage in ("portraits", "extend", "tags") and not series.characters:
         raise HTTPException(400, "write the series outline first")
 
     async def fn(progress):
@@ -115,13 +117,21 @@ def run_series(sid: str, stage: str, req: Optional[SeriesRunRequest] = None):
             await series_pipe.generate_outline(s, progress=progress)
         elif stage == "extend":
             await series_pipe.extend(s, req.count, progress=progress)
+        elif stage == "portraits" and req.looks:
+            await sheets.generate_sheets(s, [tuple(x) for x in req.looks], progress=progress)
         elif stage == "portraits":
             await series_pipe.generate_portraits(s, req.char_ids, progress=progress)
+        elif stage == "locations":
+            await sheets.generate_plates(s, req.loc_ids, progress=progress)
+        elif stage == "tags":  # re-derive every tag line from the current descriptions
+            await sheets.ensure_tags(s, force=True, progress=progress)
         else:
             await series_pipe.generate_cover(s, req.prompt, req.use_characters, progress=progress)
 
+    which = [f"{c}.{lk}" for c, lk in req.looks] if req.looks else req.char_ids
     kind = {"extend": f"extend (+{req.count})",
-            "portraits": f"portraits ({', '.join(req.char_ids)})" if req.char_ids else "portraits"}.get(stage, stage)
+            "portraits": f"sheets ({', '.join(which)})" if which else "sheets",
+            "locations": f"locations ({', '.join(req.loc_ids)})" if req.loc_ids else "locations"}.get(stage, stage)
     return jobs.submit(sid, kind, fn)
 
 

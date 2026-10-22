@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Optional
 
 from . import config
 
@@ -98,15 +99,11 @@ def _face_refs(g: Graph, model: list, refs: list[str], w: int, h: int, weight: f
     ipa = g.add("IPAdapterModelLoader", ipadapter_file=ipa_file)
     clipv = g.add("CLIPVisionLoader", clip_name="CLIP-ViT-H-14-laion2B-s32B-b79K.safetensors")
     n = len(refs)
-    strip = w // n
     for i, ref in enumerate(refs):
+        if not ref:  # no reference for this person: keep their strip free
+            continue
         img = g.add("LoadImage", image=ref)
-        extra = {}
-        if n > 1:
-            blank = g.add("SolidMask", value=0.0, width=w, height=h)
-            band = g.add("SolidMask", value=1.0, width=strip, height=h)
-            extra["attn_mask"] = out(g.add("MaskComposite", destination=out(blank), source=out(band),
-                                           x=i * strip, y=0, operation="add"))
+        extra = {"attn_mask": _strip_mask(g, i, n, w, h)} if n > 1 else {}
         model = out(g.add("IPAdapterAdvanced", model=model, ipadapter=out(ipa), image=out(img),
                           clip_vision=out(clipv), weight=weight if n == 1 else weight * 0.9,
                           weight_type="linear", combine_embeds="concat", start_at=start_at, end_at=end_at,
@@ -114,19 +111,78 @@ def _face_refs(g: Graph, model: list, refs: list[str], w: int, h: int, weight: f
     return model
 
 
+def _strip_mask(g: Graph, i: int, n: int, w: int, h: int) -> list:
+    """Vertical strip i of n (left -> right) as a MASK."""
+    strip = w // n
+    blank = g.add("SolidMask", value=0.0, width=w, height=h)
+    band = g.add("SolidMask", value=1.0, width=strip, height=h)
+    return out(g.add("MaskComposite", destination=out(blank), source=out(band), x=i * strip, y=0, operation="add"))
+
+
+def _regions(g: Graph, clip: list, pos: str, regions: list[str], w: int, h: int, strength: float = 1.0) -> str:
+    """Per-person prompts (left -> right) applied only inside that person's strip, combined with the
+    global prompt, so hair/outfit colours stay with the right person instead of bleeding across."""
+    n = len(regions)
+    for i, text in enumerate(regions):
+        if not text:
+            continue
+        enc = g.add("CLIPTextEncode", clip=clip, text=text)
+        if n > 1:
+            enc = g.add("ConditioningSetMask", conditioning=out(enc), mask=_strip_mask(g, i, n, w, h),
+                        strength=strength, set_cond_area="default")
+        pos = g.add("ConditioningCombine", conditioning_1=out(pos), conditioning_2=out(enc))
+    return pos
+
+
 def keyframe(style_name: str, prompt: str, seed: int, prefix: str, refs: list[str],
-             ref_weight: float = 0.6, ref_start: float = 0.0, ipa_file: str = IPA_FACE) -> dict:
-    """Shot keyframe. `refs` are uploaded portrait names, ordered left -> right in frame.
+             ref_weight: float = 0.6, ref_start: float = 0.0, ipa_file: str = IPA_FACE,
+             regions: Optional[list[str]] = None, body_refs: Optional[list[str]] = None,
+             body_weight: float = 0.35) -> dict:
+    """Shot keyframe. `refs` are uploaded face references, ordered left -> right in frame.
 
     One ref: face IPAdapter over the whole frame. Several: each ref gets a vertical strip
     attention mask so faces don't blend (the prompt says who stands where).
+    regions: per-person tag prompts, same order (see _regions).
+    body_refs: full-body sheet views, same order; IPAdapter Plus at a lower weight carries outfit and hair.
     """
     style = STYLES[style_name]
     g = Graph()
     ckpt, pos, neg = _sdxl_base(g, style, prompt, "")
+    if regions:
+        pos = _regions(g, out(ckpt, 1), pos, regions, KEYFRAME_W, KEYFRAME_H)
     model = _face_refs(g, out(ckpt, 0), refs, KEYFRAME_W, KEYFRAME_H, ref_weight, start_at=ref_start,
                        ipa_file=ipa_file)
+    if body_refs and any(body_refs):
+        model = _face_refs(g, model, body_refs, KEYFRAME_W, KEYFRAME_H, body_weight, start_at=ref_start,
+                           end_at=0.8, ipa_file=IPA_PLUS)
     _sample_and_save(g, style, model, pos, neg, out(ckpt, 2), KEYFRAME_W, KEYFRAME_H, seed, prefix)
+    return g.nodes
+
+
+# Character sheet views: the face close-up is the identity anchor; the body views are rendered from it.
+SHEET_VIEWS = {
+    "face": (1024, 1024),
+    "front": (832, 1216),
+    "back": (832, 1216),
+}
+
+
+def sheet_view(style_name: str, prompt: str, seed: int, prefix: str, view: str,
+               face_ref: Optional[str] = None, body_ref: Optional[str] = None) -> dict:
+    """One view of a character sheet on a plain background.
+    front: face IPAdapter from the close-up keeps the same person. back: IPAdapter Plus from the
+    front view keeps the outfit (no face ref: the face isn't visible)."""
+    style = STYLES[style_name]
+    w, h = SHEET_VIEWS[view]
+    g = Graph()
+    ckpt, pos, neg = _sdxl_base(g, style, prompt, "multiple people, crowd, busy background, " + PANEL_NEGATIVE
+                                + (", face, looking at viewer" if view == "back" else ""))
+    model = out(ckpt, 0)
+    if face_ref and view == "front":
+        model = _face_refs(g, model, [face_ref], w, h, 0.7, start_at=0.1, end_at=0.9)
+    if body_ref and view == "back":
+        model = _face_refs(g, model, [body_ref], w, h, 0.5, start_at=0.2, end_at=0.8, ipa_file=IPA_PLUS)
+    _sample_and_save(g, style, model, pos, neg, out(ckpt, 2), w, h, seed, prefix)
     return g.nodes
 
 

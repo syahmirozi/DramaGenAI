@@ -59,8 +59,12 @@ def _replace_names(text: str, chars: list[Character]) -> str:
     return text
 
 
-def shot_prompt(shot: Shot, scene: Scene, chars: dict[str, Character], style: str) -> str:
-    present = [chars[i] for i in shot.characters if i in chars]
+def shot_prompt(shot: Shot, scene: Scene, chars: dict[str, Character], style: str, *,
+                lean: bool = False, location_tags: str = "") -> str:
+    """Global keyframe prompt. lean: people are described by region prompts (sheets.person_prompt),
+    so only their position stays here and the prompt stays short enough for CLIP to follow."""
+    present = [chars[i] for i in shot.characters if i in chars][:3] if lean else \
+        [chars[i] for i in shot.characters if i in chars]
     visual = _replace_names(shot.visual, list(chars.values()))
     parts = []
     if style == "anime":
@@ -81,8 +85,13 @@ def shot_prompt(shot: Shot, scene: Scene, chars: dict[str, Character], style: st
             where = " on the left" if i == 0 else " on the right"
         elif len(present) > 2:
             where = [" on the left", " in the center", " on the right"][min(i, 2)]
-        parts.append(f"the {age_noun(c)}{where}: {c.appearance}, wearing {c.wardrobe}")
-    parts.append(f"setting: {scene.location}, {scene.time_of_day}, {scene.mood} mood")
+        if lean:
+            if where:
+                parts.append(f"the {age_noun(c)}{where}")
+        else:
+            parts.append(f"the {age_noun(c)}{where}: {c.appearance}, wearing {c.wardrobe}")
+    place = f"{scene.location} ({location_tags})" if location_tags else scene.location
+    parts.append(f"setting: {place}, {scene.time_of_day}, {scene.mood} mood")
     return ". ".join(p.strip().rstrip(".") for p in parts if p)
 
 
@@ -122,13 +131,35 @@ class QCResult(BaseModel):
     score: int = Field(ge=1, le=10, description="1-10 overall usability for this shot")
     people_count: int
     panels: int = Field(default=1, ge=1, description="separate pictures the image is divided into; 1 = a single frame")
+    off_model: list[str] = Field(default_factory=list,
+                                 description="names of reference characters whose hair colour/style or outfit colours don't match")
     problems: list[str] = Field(default_factory=list)
 
 
-async def qc_image(vl: Ollama, image_path, expected: str, n_people: int) -> QCResult:
-    b64 = base64.b64encode(image_path.read_bytes()).decode()
+def small_jpeg_b64(path: Path, width: int = 384) -> str:
+    """Downscaled JPEG (base64) so reference images fit the vision model's context next to the frame."""
+    raw = subprocess.run([find_tool("ffmpeg"), "-v", "error", "-i", str(path), "-vf", f"scale={width}:-2",
+                          "-q:v", "4", "-f", "image2pipe", "-vcodec", "mjpeg", "-"], capture_output=True, check=True).stdout
+    return base64.b64encode(raw).decode()
+
+
+async def qc_image(vl: Ollama, image_path, expected: str, n_people: int,
+                   refs: Optional[list[tuple[str, Path]]] = None) -> QCResult:
+    """refs: (name, reference image) per character; the frame is checked against them (identity drift)."""
+    images, ref_note = [], ""
+    for name, path in refs or []:
+        try:
+            images.append(small_jpeg_b64(path))
+            ref_note += f"Image {len(images)}: reference for {name}.\n"
+        except (OSError, subprocess.CalledProcessError):
+            continue
+    images.append(base64.b64encode(image_path.read_bytes()).decode())
+    if ref_note:
+        ref_note += (f"Image {len(images)} (the last one) is the frame to check. For each reference character in the "
+                     "frame, compare hair colour and style, skin tone and outfit colours with their reference; list "
+                     "the names that don't match in `off_model`. Expression, pose and lighting may differ.\n")
     prompt = (
-        "You check AI-generated film frames for a short drama.\n"
+        "You check AI-generated film frames for a short drama.\n" + ref_note +
         f"Intended shot: {expected}\nExpected number of clearly visible people: {n_people}\n\n"
         "Score 1-10 how usable this frame is. Deduct heavily for: wrong number of people, deformed faces "
         "or hands, extra limbs, text or watermarks, collage or split screen, or a frame that does not "
@@ -136,10 +167,15 @@ async def qc_image(vl: Ollama, image_path, expected: str, n_people: int) -> QCRe
         "(comic/manga panels, stacked frames, split screen); a normal film frame is 1. List concrete problems."
     )
     try:
-        r, _ = await vl.chat_json([{"role": "user", "content": prompt, "images": [b64]}], QCResult,
-                                  temperature=0.1, keep_alive="5m", num_ctx=4096)
+        r, _ = await vl.chat_json([{"role": "user", "content": prompt, "images": images}], QCResult,
+                                  temperature=0.1, keep_alive="5m", num_ctx=8192 if ref_note else 4096)
         if r.panels > 1:  # unusable for video whatever the score says (the model often still gives 7)
             r.score = min(r.score, 2)
+        known = {name for name, _ in refs or []}
+        off = [n for n in r.off_model if n in known]
+        if off:  # drifted from the sheet: below the retry threshold, so another candidate is tried
+            r.score = min(r.score, config.QC_MIN_SCORE - 1)
+            r.problems = [f"Off-model vs reference: {', '.join(off)}"] + r.problems
         return r
     except LLMError as exc:
         log.warning("QC failed for %s: %s", image_path.name, exc)
@@ -151,37 +187,53 @@ async def qc_image(vl: Ollama, image_path, expected: str, n_people: int) -> QCRe
 async def generate_portraits(project: Project, char_ids: Optional[list[str]] = None, *,
                              comfy: Optional[Comfy] = None, progress: Progress = noop_progress,
                              only_missing: bool = False) -> None:
+    """Character sheets for the default look (face close-up = portrait, front, back)."""
+    from . import sheets
     story = require_story(project)
-    comfy = comfy or Comfy()
-    pdir = storage.project_dir(project.id)
-    targets = [c for c in story.characters
-               if (char_ids is None or c.id in char_ids) and not (only_missing and c.portrait)]
-    for i, c in enumerate(targets):
-        await progress(f"Portrait {c.name} ({i + 1}/{len(targets)})", i / max(1, len(targets)))
-        seed = new_seed()
-        wf = workflows.portrait(project.style, portrait_prompt(c, project.style), seed,
-                                f"dramagen/{project.id}/portrait_{c.id}")
-        rel = f"characters/{c.id}_{seed}.png"
-        with metrics.timed("portraits", project.id, model=checkpoint(project.style), item=c.id, seed=seed):
-            files = await comfy.run(wf)
-            await comfy.download(files[0], pdir / rel)
-        c.portrait, c.portrait_seed = rel, seed
-        storage.save(project)
+    targets = [(c.id, sheets.DEFAULT) for c in story.characters if char_ids is None or c.id in char_ids]
+    await sheets.generate_sheets(project, targets, only_missing=only_missing, comfy=comfy, progress=progress)
+
+
+def _qc_refs(chars: dict[str, Character], shot: Shot, scene: Scene, pdir: Path) -> list[tuple[str, Path]]:
+    """Front view (outfit + hair) of each person's look in this scene, for the identity check."""
+    from . import sheets
+    out = []
+    for cid in [c for c in shot.characters if c in chars][:3]:
+        look = sheets.look_of(chars[cid], scene.looks.get(cid))
+        rel = look.sheet.get("front") or look.sheet.get("face")
+        if rel and (pdir / rel).is_file():
+            out.append((chars[cid].name, pdir / rel))
+    return out
+
+
+def _refs_for(chars: dict[str, Character], shot: Shot, scene: Scene, refs: dict, style: str) -> tuple:
+    """(face refs, body refs, region prompts) for the people in a shot, left -> right (max 3)."""
+    from . import sheets
+    faces, bodies, regions = [], [], []
+    for cid in [c for c in shot.characters if c in chars][:3]:
+        c = chars[cid]
+        look = sheets.look_of(c, scene.looks.get(cid))
+        faces.append(refs.get((cid, look.id, "face")))
+        bodies.append(refs.get((cid, look.id, "front")))
+        regions.append(sheets.person_prompt(c, look, style))
+    return faces, bodies, regions
 
 
 async def _render_keyframe(project: Project, shot: Shot, scene: Scene, chars, comfy: Comfy, refs: dict,
-                           rnd: int = 0) -> tuple:
+                           rnd: int = 0, location_tags: Optional[dict] = None) -> tuple:
     """Render one keyframe; collages (stacked panels) are re-rolled right away, up to PANEL_RETRIES.
     Returns (rel, seed, problem); problem is set if the last try is still a collage."""
-    shot_refs = [refs[c] for c in shot.characters if c in refs][:3]
-    prompt = shot_prompt(shot, scene, chars, project.style)
+    faces, bodies, regions = _refs_for(chars, shot, scene, refs, project.style)
+    prompt = shot_prompt(shot, scene, chars, project.style, lean=True,
+                         location_tags=(location_tags or {}).get(scene.location_id, ""))
     for attempt in range(1 + config.PANEL_RETRIES):
         seed = new_seed()
-        wf = workflows.keyframe(project.style, prompt, seed, f"dramagen/{project.id}/kf_{shot.id}", shot_refs,
-                                ref_start=config.KF_REF_START)
+        wf = workflows.keyframe(project.style, prompt, seed, f"dramagen/{project.id}/kf_{shot.id}", faces,
+                                ref_start=config.KF_REF_START, regions=regions, body_refs=bodies)
         rel = f"keyframes/{shot.id}_{seed}.png"
         with metrics.timed("keyframes", project.id, model=checkpoint(project.style), item=shot.id,
-                           round=rnd, seed=seed, refs=len(shot_refs)) as m:
+                           round=rnd, seed=seed, refs=sum(1 for f in faces if f),
+                           body_refs=sum(1 for b in bodies if b)) as m:
             files = await comfy.run(wf)
             await comfy.download(files[0], storage.project_dir(project.id) / rel)
             problem = is_collage(storage.project_dir(project.id) / rel)
@@ -204,13 +256,23 @@ async def generate_keyframes(project: Project, shot_ids: Optional[list[str]] = N
     scene_of = {s.id: sc for sc in story.scenes for s in sc.shots}
     shots = pick_shots(project, shot_ids)
 
+    from . import sheets
     await Ollama().unload()  # free the script model's VRAM for SDXL
-    needed = {c for s in shots for c in s.characters}
-    if any(not chars[c].portrait for c in needed if c in chars):
-        await generate_portraits(project, list(needed), comfy=comfy, only_missing=True,
-                                 progress=lambda m, p: progress(m, 0.1 * p))
-    refs = {cid: await comfy.upload(pdir / chars[cid].portrait, f"{project.id}_{cid}.png")
-            for cid in needed if cid in chars and chars[cid].portrait}
+    looks_used = {(cid, scene_of[s.id].looks.get(cid, sheets.DEFAULT))
+                  for s in shots for cid in s.characters if cid in chars}
+    if not project.series_id:  # episodes got theirs from the series (sheets.ensure_episode_refs)
+        await sheets.generate_sheets(project, sorted(looks_used), only_missing=True, comfy=comfy,
+                                     progress=lambda m, p: progress(m, 0.1 * p))
+    refs = {}
+    for cid, lid in looks_used:
+        look = sheets.look_of(chars[cid], lid)
+        face = look.sheet.get("face") or (chars[cid].portrait if look.id == sheets.DEFAULT else None)
+        for view, rel in (("face", face), ("front", look.sheet.get("front"))):
+            if rel and (pdir / rel).is_file():
+                refs[(cid, look.id, view)] = await comfy.upload(pdir / rel, f"{project.id}_{cid}_{look.id}_{view}.png")
+    location_tags = {}
+    if project.series_id:
+        location_tags = {loc.id: loc.tags for loc in storage.load_series(project.series_id).locations}
 
     # candidates[shot_id] = list of (rel, seed, qc)
     candidates: dict[str, list] = {s.id: [] for s in shots}
@@ -224,7 +286,8 @@ async def generate_keyframes(project: Project, shot_ids: Optional[list[str]] = N
         for i, shot in enumerate(pending):
             label = "Keyframe" if rnd == 0 else f"Retry {rnd}"
             await progress(f"{label} {shot.id} ({i + 1}/{len(pending)})", base + span * 0.7 * i / len(pending))
-            rel, seed, problem = await _render_keyframe(project, shot, scene_of[shot.id], chars, comfy, refs, rnd)
+            rel, seed, problem = await _render_keyframe(project, shot, scene_of[shot.id], chars, comfy, refs, rnd,
+                                                        location_tags)
             candidates[shot.id].append([rel, seed, None, problem])
             if not qc:
                 shot.keyframe, shot.keyframe_seed, shot.clip = rel, seed, None
@@ -237,7 +300,8 @@ async def generate_keyframes(project: Project, shot_ids: Optional[list[str]] = N
             await progress(f"Checking {shot.id} ({i + 1}/{len(pending)})", base + span * (0.7 + 0.3 * i / len(pending)))
             cand = candidates[shot.id][-1]
             with metrics.timed("qc", project.id, model=config.VISION_MODEL, item=shot.id, round=rnd) as m:
-                cand[2] = await qc_image(vl, pdir / cand[0], shot.visual, len(shot.characters))
+                cand[2] = await qc_image(vl, pdir / cand[0], shot.visual, len(shot.characters),
+                                         _qc_refs(chars, shot, scene_of[shot.id], pdir))
                 if cand[3]:  # pixel check found panels: never prefer it over a single frame
                     cand[2].score, cand[2].problems = 1, [cand[3]] + cand[2].problems
                 m["score"] = cand[2].score

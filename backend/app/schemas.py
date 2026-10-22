@@ -67,11 +67,42 @@ class ShotListDraft(BaseModel):
 
 # ---------- Stored ----------
 
+SheetView = Literal["face", "front", "back", "sheet"]  # sheet = the three side by side
+
+
+class Look(BaseModel):
+    """Outfit or age variant of a character (flashback outfit, infant, disguise …) with its own sheet.
+    Scenes pick a look per character; the character's own wardrobe is the implicit "default" look."""
+    id: str = Field(pattern=r"^[a-z0-9_]{1,24}$")
+    name: str
+    wardrobe: str
+    appearance: Optional[str] = None     # replaces the character's appearance (e.g. a younger age)
+    body_tags: str = ""                  # image-model tags; empty = the character's
+    outfit_tags: str = ""
+    sheet: dict[str, str] = Field(default_factory=dict)   # SheetView -> path
+    sheet_seed: Optional[int] = None
+
+
 class Character(CharacterDraft):
     voice: str
-    portrait: Optional[str] = None      # path relative to the project (or series) folder
+    portrait: Optional[str] = None      # path relative to the project (or series) folder; = sheet["face"] once sheets exist
     portrait_seed: Optional[int] = None
     introduced_in: Optional[int] = None  # series: episode that added this character (None = series bible)
+    body_tags: str = ""                 # short image-model tags (face, hair, body) — kept first in prompts
+    outfit_tags: str = ""               # default outfit as tags
+    sheet: dict[str, str] = Field(default_factory=dict)   # default look: SheetView -> path
+    sheet_seed: Optional[int] = None
+    looks: list[Look] = Field(default_factory=list)
+
+
+class Location(BaseModel):
+    """A place reused across scenes/episodes; the plate is an empty wide shot (people come from sheets)."""
+    id: str
+    name: str                            # matches Scene.location (case/space-insensitive)
+    description: str = ""
+    tags: str = ""
+    plate: Optional[str] = None
+    plate_seed: Optional[int] = None
 
 
 class Line(LineDraft):
@@ -102,6 +133,8 @@ class Scene(BaseModel):
     time_of_day: str
     mood: str
     shots: list[Shot]
+    location_id: Optional[str] = None                     # set when the location is matched/created
+    looks: dict[str, str] = Field(default_factory=dict)   # character id -> Look.id ("default" if absent)
 
 
 class Story(BaseModel):
@@ -265,6 +298,7 @@ class Series(SeriesCreate):
     cover: Optional[str] = None          # covers/<seed>.png or covers/upload_<ts>.<ext>
     cover_seed: Optional[int] = None
     cover_prompt: Optional[str] = None
+    locations: list[Location] = Field(default_factory=list)
 
     @field_validator("video_mode", mode="before")
     @classmethod
@@ -286,6 +320,7 @@ class SeriesUpdate(BaseModel):
     storyline: Optional[list[EpisodePlan]] = None
     cover: Optional[str] = None
     cover_prompt: Optional[str] = None
+    locations: Optional[list[Location]] = None
 
     @field_validator("video_mode", mode="before")
     @classmethod
