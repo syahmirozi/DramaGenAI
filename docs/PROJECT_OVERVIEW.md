@@ -36,6 +36,7 @@ flowchart TD
 | — | Analytics + Publish pages, shadcn UI | ✅ Built (needs UI build + API restart) | Dock: Series · Analytics · Publish · Settings |
 | — | Keyframe collage fix | ✅ Built (needs API restart) | IPAdapter starts at 30%, panel negatives, pixel collage check + re-roll, VLM `panels` cap |
 | — | Reference sheets (characters, looks, locations) | ✅ Built (needs deploy) | Face/front/back sheet per look, outfit/age looks per scene, location plates, image-model tags, regional prompts per person, identity QC |
+| — | Video editor (Publish page) | ✅ Built (needs deploy) | Clips from the assembled cut: split/trim/reorder/duplicate, speed 0.25–2x, 8 filters, 7 transitions, freeze ending, text overlays, re-timed captions; render becomes the publish source |
 | — | Cloud scene mode | ✅ Built, **not live-tested** (user asked to wait) | `fal_kling3_scene`, `fal_seedance2_scene`: one clip per scene, sheets as refs, dialogue spoken with lip-sync |
 | — | Cloud video providers | ✅ Built (needs deploy) | fal.ai + Replicate; Seedance 2.0, Kling 3.0/2.5, Veo 3.1 Fast, Hailuo 02, custom models; keys + budget in Settings |
 | 6 | n8n automation | ⬜ Optional | Batch/scheduled generation, auto-posting |
@@ -82,7 +83,6 @@ flowchart TD
 
 | Priority | Item | Notes |
 |---|---|---|
-| High | **Video editor on the Publish page** | Text/captions, filters, transitions, cut/trim/slow-mo, freeze-frame ending; edit list rendered with ffmpeg |
 | Medium | Props sheets | Recurring objects (pendant, car) as reference images, like locations |
 | Medium | Multi-person shots still drop a person at times | Regional prompts help; three-person shots are the weak spot |
 | High | **Lip-synced dialogue (InfiniteTalk)** | Kijai ComfyUI-WanVideoWrapper; Wan 2.1 I2V 14B Q4 GGUF + InfiniteTalk adapter + wav2vec2; drives mouths from our Kokoro WAVs. Multi variant for 2 speakers |

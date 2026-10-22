@@ -23,6 +23,7 @@ import { ChecksList } from "./Checks";
 import { CleanupPanel } from "./CleanupPanel";
 import { HashtagInput } from "./HashtagInput";
 import { ThumbOption, ThumbnailPicker } from "./ThumbnailPicker";
+import { VideoEditor } from "./VideoEditor";
 
 const CAPTION_MAX = 2200;   // TikTok caption limit
 const TITLE_MAX = 100;
@@ -60,6 +61,10 @@ export function EpisodeEditor({ data, cover, onChanged }:
     if (j.kind === "publish") {
       if (j.status === "done") toast.success("Publish version rendered");
       else if (j.status === "error") toast.error(`Render failed: ${j.error ?? "unknown error"}`);
+    }
+    if (j.kind === "edit") {
+      if (j.status === "done") toast.success("Edit rendered: it is now the publish source");
+      else if (j.status === "error") toast.error(`Edit render failed: ${j.error ?? "unknown error"}`);
     }
   });
 
@@ -117,6 +122,7 @@ export function EpisodeEditor({ data, cover, onChanged }:
   return (
     <div className="@container space-y-4">
       <JobBar jobs={jobs} />
+      {p.output && <VideoEditor key={`${pid}-${p.output}`} pid={pid} busy={locked} onRendered={onChanged} />}
       <div className="grid gap-4 @3xl:grid-cols-[minmax(0,300px)_minmax(0,1fr)]">
         {/* preview + actions */}
         <div className="space-y-3 self-start @3xl:sticky @3xl:top-4">

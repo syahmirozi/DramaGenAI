@@ -179,6 +179,25 @@ export interface SystemStatus {
 }
 export interface LogFile { name: string; size: number; modified: string }
 
+// ---------- editor ----------
+
+export type Transition = "cut" | "fade" | "crossfade" | "white_flash" | "slide_left" | "slide_up" | "zoom";
+export type FilterPreset = "none" | "bw" | "warm" | "cool" | "vintage" | "dramatic" | "vivid" | "faded";
+export type TextStyle = "caption" | "title" | "name" | "big";
+export type TextPosition = "top" | "middle" | "bottom" | "lower_third";
+export interface EditClip {
+  id: string; label: string; src_in: number; src_out: number; speed: number; filter: FilterPreset;
+  transition: Transition; transition_s: number; freeze_s: number; mute: boolean;
+}
+export interface EditText { id: string; text: string; start: number; end: number; style: TextStyle; position: TextPosition }
+export interface Edit {
+  source: string; clips: EditClip[]; texts: EditText[]; captions: boolean; output?: string | null; updated_at?: string;
+}
+export interface EditView {
+  edit: Edit; saved: boolean; source_duration: number; length: number; captions: [number, number, string][];
+  source_captions: [number, number, string][];
+}
+
 // ---------- publish / cleanup ----------
 
 export type CheckStatus = "ok" | "warn" | "fail";
@@ -280,6 +299,10 @@ export const api = {
   publishProject: (pid: string) => req<PublishEpisode>("GET", `/api/publish/projects/${pid}`),
   savePublish: (pid: string, meta: PublishMeta) => req<Project>("PUT", `/api/projects/${pid}/publish`, meta),
   renderPublish: (pid: string) => req<Job>("POST", `/api/projects/${pid}/publish/render`),
+  getEdit: (pid: string) => req<EditView>("GET", `/api/projects/${pid}/edit`),
+  saveEdit: (pid: string, edit: Edit) => req<EditView>("PUT", `/api/projects/${pid}/edit`, edit),
+  resetEdit: (pid: string) => req<EditView>("DELETE", `/api/projects/${pid}/edit`),
+  renderEdit: (pid: string) => req<Job>("POST", `/api/projects/${pid}/edit/render`),
   buildPackage: (sid: string) => req<Job>("POST", `/api/publish/series/${sid}/package`),
   srtUrl: (pid: string) => `/api/projects/${pid}/subtitles.srt`,
 

@@ -11,6 +11,7 @@ import logging
 import os
 import shutil
 import subprocess
+import json
 from datetime import datetime
 from pathlib import Path
 
@@ -205,7 +206,13 @@ def _assemble_sync(project: Project, progress_sync) -> str:
     progress_sync("Burning subtitles", 0.9)
     out_dir = pdir / "output"
     out_dir.mkdir(exist_ok=True)
-    name = f"{datetime.now():%Y%m%d_%H%M%S}.mp4"
+    stamp = f"{datetime.now():%Y%m%d_%H%M%S}"
+    name = f"{stamp}.mp4"
+    # editor sources: the same cut without burned subtitles + the subtitle timeline
+    run([find_tool("ffmpeg"), "-y", "-v", "error", "-i", "video.mp4", "-i", "audio.m4a", "-c", "copy",
+         "-movflags", "+faststart", "-t", f"{total:.3f}", str(out_dir / f"{stamp}.clean.mp4")], cwd=work)
+    (out_dir / f"{stamp}.captions.json").write_text(
+        json.dumps([[round(s, 3), round(e, 3), txt] for s, e, _, txt in events if txt]), encoding="utf-8")
     # cwd=work so the ass filter gets a plain relative path (Windows drive colons break filter syntax)
     run([find_tool("ffmpeg"), "-y", "-v", "error", "-i", "video.mp4", "-i", "audio.m4a",
          "-vf", "ass=subs.ass", *X264, "-c:a", "copy", "-movflags", "+faststart",

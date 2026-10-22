@@ -30,6 +30,7 @@ flowchart LR
 | assemble | `assemble.py` | ffmpeg: per-shot segments → concat → voice timeline + ASS subtitles + optional music | `output/<timestamp>.mp4` |
 | all | `runner.py` | Fills in whatever is missing, then assembles | — |
 | series | `series.py` | Series bible (outline/extend), series portraits, cover; episode scripts with series context | `<sid>/series.json`, `characters/`, `covers/` |
+| edit | `../editor.py` | Edit list over the assembled cut's clean copy (`output/<ts>.clean.mp4` + `.captions.json`): per-clip segments (trim, speed via setpts/atempo, filter, freeze) → xfade/concat chain → ASS texts + re-timed captions | `output/edit_<ts>.mp4` (+ captions), becomes `publish.source` |
 | publish | `../publish.py` | Checks, intro/outro cards + trim, SRT, package zip, cleanup (`.trash/`) | `publish/<ts>.mp4`, `<sid>/package/*.zip` |
 
 ### Series and episodes

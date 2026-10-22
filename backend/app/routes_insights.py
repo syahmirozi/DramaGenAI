@@ -319,7 +319,8 @@ def inventory_row(p, titles: Titles) -> dict:
         "project_id": p.id, "series_id": p.series_id, "episode_number": p.episode_number, "title": title,
         "video_mode": p.video_mode, "shots": len(shots), "keyframes": sum(1 for s in shots if s.keyframe),
         "clips_by_model": dict(clips), "voices": sum(1 for s in shots if all(ln.audio for ln in s.dialogue)),
-        "outputs": len(list(out_dir.glob("*.mp4"))) if out_dir.exists() else 0,
+        "outputs": sum(1 for f in out_dir.glob("*.mp4") if not f.name.endswith(".clean.mp4"))
+        if out_dir.exists() else 0,
         "qc_avg": round(sum(qcs) / len(qcs), 1) if qcs else None,
         "duration_s": p.story.duration_s if p.story else 0.0,
         "disk_bytes": cached_dir_bytes(pdir),

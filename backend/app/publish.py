@@ -78,7 +78,8 @@ def media_list(root: Path, folder: str, pattern: str, probe: bool = True) -> lis
     if not d.exists():
         return []
     files = sorted(d.glob(pattern), key=lambda p: p.stat().st_mtime, reverse=True)
-    return [media_file(p, f"{folder}/{p.name}", probe) for p in files if p.is_file()]
+    return [media_file(p, f"{folder}/{p.name}", probe) for p in files
+            if p.is_file() and not p.name.endswith(".clean.mp4")]  # editor sources, not outputs
 
 
 def has_audio(path: Path) -> bool:
@@ -435,7 +436,10 @@ def srt_time(t: float) -> str:
 
 def srt_events(project: Project, raw: bool = False) -> list[tuple[float, float, str]]:
     """Dialogue timeline; unless raw, clipped to the trim and shifted by the intro card."""
-    events = build_timeline(all_shots(project)) if project.story else []
+    from . import editor  # late: editor imports the assembly helpers
+    rel = project.publish.source or project.output
+    events = [(s, e, None, t) for s, e, t in editor.source_captions(project, rel)] if rel else \
+        [ev for ev in build_timeline(all_shots(project)) if ev[3]] if project.story else []
     if raw:
         return [(s, e, t) for s, e, _, t in events]
     meta = project.publish
@@ -529,7 +533,7 @@ async def build_package(series_id: str, progress: Progress = noop_progress) -> s
 # ---------- cleanup ----------
 
 PROJECT_SKIP = {"music", "episodes", ".trash"}
-SERIES_CATEGORIES = ("characters", "covers", "package")
+SERIES_CATEGORIES = ("characters", "covers", "locations", "package")
 TRASH = ".trash"
 
 
@@ -544,10 +548,32 @@ def owner_dir(kind: str, oid: str) -> Path:
     raise PublishError("kind must be project or series")
 
 
+def _sheet_refs(chars) -> list[str]:
+    """Portraits plus every reference-sheet view of every look."""
+    refs = []
+    for c in chars:
+        refs += [c.portrait, *c.sheet.values()]
+        for lk in c.looks:
+            refs += list(lk.sheet.values())
+    return refs
+
+
+def _with_siblings(rels) -> list[str]:
+    """An output keeps its clean copy and captions (editor sources) alive."""
+    out = []
+    for r in rels:
+        out.append(r)
+        if r and r.endswith(".mp4") and not r.endswith(".clean.mp4"):
+            out += [r[:-4] + ".clean.mp4", r[:-4] + ".captions.json"]
+    return out
+
+
 def _project_refs(p: Project) -> list[str]:
-    refs = [p.output, p.music, p.publish.source, p.publish.final, p.publish.thumbnail]
+    refs = _with_siblings([p.output, p.music, p.publish.source, p.publish.final, p.publish.thumbnail])
+    if p.edit:
+        refs += _with_siblings([p.edit.source, p.edit.output])
     if p.story:
-        refs += [c.portrait for c in p.story.characters]
+        refs += _sheet_refs(p.story.characters)
         for s in all_shots(p):
             refs += [s.keyframe, s.clip] + [ln.audio for ln in s.dialogue]
     return [r for r in refs if r]
@@ -568,7 +594,8 @@ def referenced(kind: str, oid: str, root: Path) -> set[Path]:
         add(root, _project_refs(storage.load(oid)))
     else:
         s = storage.load_series(oid)
-        add(root, [c.portrait for c in s.characters if c.portrait] + ([s.cover] if s.cover else []))
+        add(root, [r for r in _sheet_refs(s.characters) if r] + ([s.cover] if s.cover else [])
+            + [loc.plate for loc in s.locations if loc.plate])
         for p in storage.list_episodes(oid):  # episodes may point into the series folder (cover thumbnail)
             add(storage.project_dir(p.id).resolve(), _project_refs(p))
         zips = sorted((root / "package").glob("*.zip"), key=lambda f: f.stat().st_mtime) \

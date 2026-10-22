@@ -8,10 +8,10 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel
 
-from . import publish, storage
+from . import editor, publish, storage
 from .deps import ensure_idle, jobs, load_project, load_series
 from .jobs import Job
-from .schemas import Project, PublishMeta
+from .schemas import Edit, Project, PublishMeta, _now
 
 router = APIRouter(prefix="/api", tags=["publish"])
 
@@ -47,6 +47,74 @@ def save_publish(pid: str, meta: PublishMeta):
     except publish.PublishError as exc:
         raise HTTPException(400, str(exc))
     return storage.save(project)
+
+
+# ---------- editor ----------
+
+class EditView(BaseModel):
+    edit: Edit
+    saved: bool                      # False = the default edit (one clip per shot), not stored yet
+    source_duration: float
+    length: float                    # edited timeline length
+    captions: list[tuple[float, float, str]]   # on the edited timeline (preview)
+    source_captions: list[tuple[float, float, str]]   # source time, so the UI can re-time while editing
+
+
+def _edit_view(project: Project, edit: Edit, saved: bool) -> EditView:
+    try:
+        dur = editor.validate(project, edit)
+    except editor.EditError as exc:
+        raise HTTPException(400, str(exc))
+    src_caps = editor.source_captions(project, edit.source)
+    caps = editor.map_captions(src_caps, edit) if edit.captions else []
+    return EditView(edit=edit, saved=saved, source_duration=dur, length=editor.total_length(edit), captions=caps,
+                    source_captions=src_caps)
+
+
+@router.get("/projects/{pid}/edit", response_model=EditView)
+def get_edit(pid: str):
+    project = load_project(pid)
+    if project.edit:
+        return _edit_view(project, project.edit, True)
+    try:
+        return _edit_view(project, editor.default_edit(project), False)
+    except editor.EditError as exc:
+        raise HTTPException(400, str(exc))
+
+
+@router.put("/projects/{pid}/edit", response_model=EditView)
+def save_edit(pid: str, edit: Edit):
+    ensure_idle(pid)
+    project = load_project(pid)
+    edit.updated_at = _now()
+    edit.output = project.edit.output if project.edit else None
+    view = _edit_view(project, edit, True)   # validates before saving
+    project.edit = edit
+    storage.save(project)
+    return view
+
+
+@router.delete("/projects/{pid}/edit", response_model=EditView)
+def reset_edit(pid: str):
+    ensure_idle(pid)
+    project = load_project(pid)
+    project.edit = None
+    storage.save(project)
+    return get_edit(pid)
+
+
+@router.post("/projects/{pid}/edit/render", response_model=Job, status_code=202)
+def render_edit(pid: str):
+    ensure_idle(pid)
+    project = load_project(pid)
+    if not project.edit:
+        raise HTTPException(400, "save the edit first")
+    _edit_view(project, project.edit, True)
+
+    async def fn(progress):
+        await editor.render(pid, progress)
+
+    return jobs.submit(pid, "edit", fn)
 
 
 @router.post("/projects/{pid}/publish/render", response_model=Job, status_code=202)

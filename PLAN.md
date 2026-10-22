@@ -247,6 +247,13 @@ The second half of the video's workflow: generate a whole scene per request with
 - Shots keep `clip`, `clip_offset_s`, `clip_audio`; assembly cuts each window and mixes the clip's sound instead of Kokoro (lines stay as subtitles). Budget is checked per job before any request.
 - Schemas checked against fal's OpenAPI (2026-10-23). Mocked tests only; first live run is pending the user's go-ahead.
 
+## 7i. Video editor on the Publish page (2026-10-23)
+
+- Assembly also writes `output/<ts>.clean.mp4` (same cut, no burned subtitles) and `<ts>.captions.json`; output lists and cleanup treat them as part of the output.
+- `editor.py` + `Project.edit`: clips (source in/out, speed 0.25–4x, filter preset, transition into the clip, freeze on the last frame, mute) and texts (caption / gold title / name tag / big centre; top/middle/bottom/lower third). Render: one normalized 1080×1920@24 segment per clip, then `xfade` + `acrossfade` (fade, crossfade, white flash, slides, zoom) or `concat` for cuts, then ASS for texts and the dialogue captions mapped through cuts and speed. The result becomes `publish.source`; the SRT export follows the edited cut.
+- UI (`VideoEditor.tsx`): sequential preview (speed, freeze, CSS filter approximation, text/caption overlays), clip timeline, split at playhead, reorder, duplicate, delete, trim/speed/filter/transition/freeze inspector, text editor, save/reset/render.
+- Default edit = one clip per shot of the latest assembled cut.
+
 ## 8. Decisions
 
 | Topic | Decision |

@@ -226,6 +226,47 @@ class PublishMeta(BaseModel):
     ready: bool = False               # user marked the episode ready to post
 
 
+# ---------- Editor (Publish page) ----------
+
+Transition = Literal["cut", "fade", "crossfade", "white_flash", "slide_left", "slide_up", "zoom"]
+FilterPreset = Literal["none", "bw", "warm", "cool", "vintage", "dramatic", "vivid", "faded"]
+TextStyle = Literal["caption", "title", "name", "big"]
+TextPosition = Literal["top", "middle", "bottom", "lower_third"]
+
+
+class EditClip(BaseModel):
+    """A piece of the source video placed on the timeline (in list order)."""
+    id: str
+    label: str = ""                      # e.g. the shot id it came from
+    src_in: float = Field(ge=0)          # seconds in the source
+    src_out: float = Field(gt=0)
+    speed: float = Field(1.0, ge=0.25, le=4.0)   # <1 = slow motion
+    filter: FilterPreset = "none"
+    transition: Transition = "cut"       # into this clip from the previous one
+    transition_s: float = Field(0.5, ge=0.1, le=2.0)
+    freeze_s: float = Field(0.0, ge=0, le=5)     # hold the last frame (cliffhanger ending)
+    mute: bool = False
+
+
+class EditText(BaseModel):
+    """Text on the edited timeline (title, a name the first time someone appears, a note …)."""
+    id: str
+    text: str
+    start: float = Field(ge=0)
+    end: float = Field(gt=0)
+    style: TextStyle = "caption"
+    position: TextPosition = "bottom"
+
+
+class Edit(BaseModel):
+    source: str                          # output/<ts>.clean.mp4 (no burned subtitles) or another output
+    clips: list[EditClip] = Field(min_length=1)
+    texts: list[EditText] = Field(default_factory=list)
+    captions: bool = True                # burn the dialogue subtitles, re-timed through cuts and speed
+    output: Optional[str] = None         # last render: output/edit_<ts>.mp4
+    updated_at: str = Field(default_factory=_now)
+
+
 class Project(ProjectCreate):
     id: str
     created_at: str = Field(default_factory=_now)
@@ -236,6 +277,7 @@ class Project(ProjectCreate):
     series_id: Optional[str] = None       # set for episodes of a series (None = standalone drama)
     episode_number: Optional[int] = None
     publish: PublishMeta = Field(default_factory=PublishMeta)
+    edit: Optional[Edit] = None
 
     @field_validator("video_mode", mode="before")
     @classmethod
