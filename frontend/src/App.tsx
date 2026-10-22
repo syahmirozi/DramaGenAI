@@ -6,6 +6,7 @@ import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { JobsProvider } from "@/lib/jobs";
 import { useRoute } from "@/lib/router";
+import { refreshVideoModes, useVideoModes } from "@/lib/videoModes";
 import EpisodePage from "@/pages/EpisodePage";
 import SeriesPage from "@/pages/SeriesPage";
 import SettingsPage from "@/pages/SettingsPage";
@@ -16,6 +17,7 @@ const PublishPage = lazy(() => import("@/pages/PublishPage"));
 
 export default function App() {
   const route = useRoute();
+  useVideoModes(); // loads the model list once; labels everywhere re-render when it arrives
   const [health, setHealth] = useState<Health | null>(null);
   const refreshHealth = useCallback(
     () => api.health().then(setHealth).catch(() => setHealth({ ollama: false, comfyui: false })), []);
@@ -31,7 +33,7 @@ export default function App() {
     case "episode": page = <EpisodePage projectId={a} />; break;
     case "analytics": page = <AnalyticsPage />; break;
     case "publish": page = <PublishPage seriesId={a === "p" ? undefined : a} projectId={a === "p" ? b : undefined} />; break;
-    case "settings": page = <SettingsPage onChanged={refreshHealth} />; break;
+    case "settings": page = <SettingsPage onChanged={() => { refreshHealth(); refreshVideoModes(); }} />; break;
     default: page = <SeriesPage seriesId={a} />;
   }
 

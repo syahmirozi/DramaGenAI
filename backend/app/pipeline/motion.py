@@ -1,8 +1,9 @@
 """Stage 3a: keyframe -> short video clip with the project's video model.
 
-Models are registered in VIDEO_MODELS (workflows in workflows.py). Clips are capped per model
+Local models are registered in VIDEO_MODELS (workflows in workflows.py). Clips are capped per model
 (render time grows fast with length on a 12 GB card); assembly slows/holds them to fill the
-shot. In 'kenburns' mode this stage is skipped and assembly animates the keyframe instead.
+shot. Cloud models (fal.ai / Replicate, see cloud_video.py) render each shot at its own length.
+In 'kenburns' mode this stage is skipped and assembly animates the keyframe instead.
 """
 from __future__ import annotations
 
@@ -12,7 +13,9 @@ from functools import partial
 from dataclasses import dataclass
 from typing import Callable, Optional
 
-from .. import config, metrics, storage, workflows
+from pydantic import BaseModel
+
+from .. import cloud_video, config, metrics, settings_store, storage, workflows
 from ..comfy_client import Comfy
 from ..ollama_client import Ollama
 from ..schemas import Project, Shot
@@ -50,6 +53,35 @@ VIDEO_MODELS: dict[str, VideoModel] = {
 }
 
 
+LOCAL_HINTS = {"wan5b": "AI motion, ~4 min/shot", "wan14b": "best motion, ~8 min/shot",
+               "ltx23": "AI motion + sound, ~7 min/shot"}
+
+
+class VideoModeInfo(BaseModel):
+    key: str
+    label: str
+    kind: str                      # "pan" | "local" | "cloud"
+    hint: str = ""
+    provider: Optional[str] = None
+    usd_per_s: Optional[float] = None
+    available: bool = True         # cloud: provider key is set
+    audio: bool = False
+
+
+def video_modes(s: Optional[settings_store.Settings] = None) -> dict[str, VideoModeInfo]:
+    """Every selectable video mode: pan/zoom, local ComfyUI models, cloud models."""
+    s = s or settings_store.load()
+    out = {"kenburns": VideoModeInfo(key="kenburns", label="Pan/zoom", kind="pan", hint="fastest, no AI motion")}
+    for m in VIDEO_MODELS.values():
+        out[m.key] = VideoModeInfo(key=m.key, label=m.label, kind="local", hint=LOCAL_HINTS.get(m.key, ""),
+                                   audio=m.key == "ltx23")
+    for m in cloud_video.models(s).values():
+        out[m.key] = VideoModeInfo(key=m.key, label=m.label, kind="cloud", provider=m.provider,
+                                   hint=m.hint, usd_per_s=m.usd_per_s, available=bool(s.cloud_key(m.provider)),
+                                   audio=m.audio)
+    return out
+
+
 def clip_frames(duration_s: float, model: str = "wan5b") -> int:
     return _frames(duration_s, VIDEO_MODELS[model])
 
@@ -63,8 +95,13 @@ def motion_prompt(shot: Shot, chars) -> str:
 async def render_clip(project: Project, shot: Shot, model_key: str, comfy: Comfy, dest_rel: str,
                       on_tick=None, seed: Optional[int] = None) -> dict:
     """Render one clip with a given model into the project folder. Returns timing info."""
-    m = VIDEO_MODELS[model_key]
     pdir = storage.project_dir(project.id)
+    cloud = cloud_video.models().get(model_key)
+    if cloud and model_key not in VIDEO_MODELS:
+        seed = seed or new_seed()
+        return await cloud_video.render(cloud, pdir / shot.keyframe, motion_prompt(shot, char_map(project)), NEGATIVE,
+                                        shot.duration_s, pdir / dest_rel, seed=seed, on_tick=on_tick)
+    m = VIDEO_MODELS[model_key]
     frames = clip_frames(shot.duration_s, model_key)
     image = await comfy.upload(pdir / shot.keyframe, f"{project.id}_{shot.id}_kf.png")
     seed = seed or new_seed()
@@ -79,19 +116,33 @@ async def render_clip(project: Project, shot: Shot, model_key: str, comfy: Comfy
 
 async def generate_clips(project: Project, shot_ids: Optional[list[str]] = None, *,
                          comfy: Optional[Comfy] = None, progress: Progress = noop_progress) -> None:
-    if project.video_mode not in VIDEO_MODELS:
-        raise ValueError(f"video mode {project.video_mode!r} doesn't render clips")
+    key = project.video_mode
+    cloud = None if key in VIDEO_MODELS else cloud_video.models().get(key)
+    if key not in VIDEO_MODELS and not cloud:
+        raise ValueError(f"video mode {key!r} doesn't render clips")
     comfy = comfy or Comfy()
     shots = [s for s in pick_shots(project, shot_ids) if s.keyframe]
     if not shots:
         raise ValueError("no keyframes yet; generate keyframes first")
-    await Ollama().unload()
-    await Ollama(model=config.VISION_MODEL).unload()
-    key = project.video_mode
+    if cloud:  # paid API: check the key and the budget before the first request
+        s = settings_store.load()
+        cloud_video.require_key(cloud, s)
+        est = sum(cloud_video.estimate_usd(cloud, sh.duration_s) for sh in shots)
+        if est > s.cloud_budget_usd:
+            raise ValueError(f"{cloud.label}: {len(shots)} clips would cost about ${est:.2f}, over the "
+                             f"${s.cloud_budget_usd:.2f} per-job budget (Settings). Raise it or pick fewer shots.")
+    else:
+        await Ollama().unload()
+        await Ollama(model=config.VISION_MODEL).unload()
     for i, shot in enumerate(shots):
-        frames = clip_frames(shot.duration_s, key)
         base = i / len(shots)
-        label = f"Clip {shot.id} ({i + 1}/{len(shots)}, {VIDEO_MODELS[key].label}, {frames} frames)"
+        if cloud:
+            frames, fps = None, None
+            label = (f"Clip {shot.id} ({i + 1}/{len(shots)}, {cloud.label}, "
+                     f"{cloud_video.pick_duration(cloud, shot.duration_s)}s, ~${cloud_video.estimate_usd(cloud, shot.duration_s):.2f})")
+        else:
+            frames, fps = clip_frames(shot.duration_s, key), VIDEO_MODELS[key].fps
+            label = f"Clip {shot.id} ({i + 1}/{len(shots)}, {VIDEO_MODELS[key].label}, {frames} frames)"
 
         async def tick(elapsed, base=base, label=label):
             await progress(f"{label} {elapsed:.0f}s", base)
@@ -99,9 +150,10 @@ async def generate_clips(project: Project, shot_ids: Optional[list[str]] = None,
         await progress(label, base)
         seed = new_seed()
         rel = f"clips/{shot.id}_{key}_{seed}.mp4"
-        with metrics.timed("clips", project.id, model=key, item=shot.id, frames=frames,
-                           fps=VIDEO_MODELS[key].fps, seed=seed) as m:
+        with metrics.timed("clips", project.id, model=key, item=shot.id, frames=frames, fps=fps, seed=seed) as m:
             info = await render_clip(project, shot, key, comfy, rel, on_tick=tick, seed=seed)
             m["render_s"] = info["seconds"]
+            if cloud:
+                m.update(provider=cloud.provider, usd=info["usd"], clip_s=info["duration"])
         shot.clip, shot.clip_seed, shot.clip_model = rel, seed, key
         storage.save(project)

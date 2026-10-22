@@ -16,6 +16,7 @@ from . import config, routes_insights, routes_publish, routes_series, settings_s
 from .deps import ensure_idle as _ensure_idle, load_project as _load
 from .jobs import Job, manager as jobs
 from .openai_client import OpenAIChat
+from .pipeline import motion
 from .pipeline.runner import STAGES, run_stage
 from .schemas import Project, ProjectCreate, ProjectSettings, Story
 
@@ -75,6 +76,12 @@ def put_settings(data: settings_store.SettingsUpdate):
     if s.script_provider == "openai" and not s.effective_key():
         raise HTTPException(400, "add an OpenAI API key before switching scripts to OpenAI")
     return settings_store.public(s)
+
+
+@app.get("/api/video-models", response_model=list[motion.VideoModeInfo])
+def list_video_models():
+    """Pan/zoom, local ComfyUI models and cloud models (with price estimate and whether a key is set)."""
+    return list(motion.video_modes().values())
 
 
 @app.post("/api/settings/openai/test")

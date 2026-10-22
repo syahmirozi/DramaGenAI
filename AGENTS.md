@@ -50,8 +50,9 @@ Episode scripts use the bible + a recap of earlier episodes + this and the next 
 | `wan5b` | Wan 2.2 TI2V 5B fp8, 12 steps (default) | 480×864 @24 (capped 3 s) | ~4 min |
 | `wan14b` | Wan 2.2 I2V A14B GGUF Q4_K_S ×2 + Lightning 4-step LoRAs | 480×864 @16 | ~8 min |
 | `ltx23` | LTX-2.3 distilled Q4_K_M GGUF + Gemma-3 12B GGUF, 2-stage (x2 latent upscale), **with audio** | 576×1024 @24 | ~7 min |
+| `fal_*`, custom | **Cloud** (`cloud_video.py`): fal.ai / Replicate, e.g. Seedance 2.0, Kling 3.0, Veo 3.1 Fast, Hailuo 02; custom models from Settings | provider's | ~1–3 min, paid per clip |
 
-Legacy value `"wan"` is aliased to `wan5b` in `schemas.py`.
+Legacy value `"wan"` is aliased to `wan5b` in `schemas.py`. `video_mode` is any key from `motion.video_modes()` (checked on requests, not on stored projects). Cloud jobs check the provider key and the per-job budget before the first request.
 
 ## Layout
 
@@ -66,6 +67,7 @@ backend/app/
   comfy_client.py    upload / run / download / free
   ollama_client.py   chat_json with JSON-schema output; free_comfy()
   openai_client.py   same interface over Chat Completions (structured output)
+  cloud_video.py     fal.ai / Replicate image-to-video: catalogue, request mapping, queue polling, download
   settings_store.py  data/settings.json (script provider, OpenAI key — never returned to clients)
   deps.py            shared route helpers (load_project/load_series/ensure_idle)
   routes_series.py   /api/series… + /api/projects/{id}/sync-characters
@@ -144,7 +146,8 @@ UI dev with hot reload: `cd frontend; npm run dev` → http://localhost:5173 (pr
 - **PowerShell 5.1:** don't use `$ErrorActionPreference="Stop"` around native exes that log to stderr (ComfyUI); `&&` isn't available.
 - **ComfyUI workflows** live in `workflows.py` as code, not JSON files. Check node input names with `GET http://127.0.0.1:8188/object_info/<Node>` before adding nodes. Wan needs 4k+1 frames, LTX 8k+1; sizes are multiples of 16 (Wan) / 32 (LTX; 64 with upscale).
 - **Data safety:** never delete projects, models or user-edited files. Generated assets use seed-suffixed names, so regenerating adds files and doesn't overwrite.
-- **Secrets:** the OpenAI key lives only in `data/settings.json` / env; API responses expose a masked hint only. HF_TOKEN comes from the machine env; never print it.
+- **Keyframes:** keep IPAdapter `start_at` ≥ 0.3 on tall frames (0 gives stacked-panel collages); `visuals.is_collage` re-rolls the ones that slip through.
+- **Secrets:** the OpenAI, fal.ai and Replicate keys live only in `data/settings.json` / env (FAL_KEY, REPLICATE_API_TOKEN); API responses expose a masked hint only. HF_TOKEN comes from the machine env; never print it.
 - **Jobs reload the project** when they start, and story edits are blocked (409) while a job runs.
 - Keep code style: terse comments, `Graph`/`out` helpers, Pydantic models, no new frameworks without a reason.
 - **UI: always use shadcn/ui components** (`frontend/src/components/ui/`, add missing ones with `npx shadcn@latest add <name>`), styled with Tailwind and the theme tokens in `src/index.css`. Icons: lucide-react. Charts: the shadcn `chart` component. Don't hand-roll widgets or add global CSS for elements.

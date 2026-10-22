@@ -1,7 +1,7 @@
 // Small building blocks shared by the Series, Episode and Settings pages.
 import { ComponentProps, ReactNode, useRef, useState } from "react";
 import { toast } from "sonner";
-import { GENRES, Style, VIDEO_MODES, VideoMode } from "@/api";
+import { GENRES, Style, VideoMode } from "@/api";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
@@ -14,11 +14,12 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Slider } from "@/components/ui/slider";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
+import { modeHint, useVideoModes, videoModeInfo } from "@/lib/videoModes";
 
 export const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 export const toastError = (e: unknown) => { toast.error(errText(e)); };
 
-export const modeLabel = (m: VideoMode) => VIDEO_MODES.find((v) => v.value === m)?.label ?? m;
+export const modeLabel = (m: VideoMode) => videoModeInfo(m)?.label ?? m;
 
 export function timeAgo(iso?: string | null) {
   if (!iso) return "";
@@ -76,20 +77,33 @@ export function ConfirmButton({ title, description, confirmLabel = "Continue", d
   );
 }
 
-/** Video mode picker as radio cards with timing hints. */
+/** Video mode picker as radio cards with timing/price hints: local models first, then cloud (paid) ones. */
 export function VideoModeRadio({ value, onChange, disabled, id = "vm" }:
   { value: VideoMode; onChange: (v: VideoMode) => void; disabled?: boolean; id?: string }) {
+  const modes = useVideoModes();
+  const groups = [
+    { title: "On this PC", items: modes.filter((m) => m.kind !== "cloud") },
+    { title: "Cloud · paid per clip", items: modes.filter((m) => m.kind === "cloud") },
+  ].filter((g) => g.items.length);
   return (
-    <RadioGroup value={value} onValueChange={(v) => onChange(v as VideoMode)} disabled={disabled} className="grid gap-2 sm:grid-cols-2">
-      {VIDEO_MODES.map((m) => (
-        <Label key={m.value} htmlFor={`${id}-${m.value}`}
-          className="cursor-pointer items-start gap-3 rounded-lg border p-3 font-normal transition-colors hover:bg-accent/40 has-[[data-state=checked]]:border-primary has-[[data-state=checked]]:bg-primary/10">
-          <RadioGroupItem id={`${id}-${m.value}`} value={m.value} className="mt-0.5" />
-          <span className="grid gap-1">
-            <span className="font-medium">{m.label}</span>
-            <span className="text-xs text-muted-foreground">{m.hint}</span>
-          </span>
-        </Label>
+    <RadioGroup value={value} onValueChange={(v) => onChange(v as VideoMode)} disabled={disabled} className="grid gap-3">
+      {groups.map((g) => (
+        <div key={g.title} className="grid gap-2">
+          {groups.length > 1 && <span className="text-xs font-medium text-muted-foreground">{g.title}</span>}
+          <div className="grid gap-2 sm:grid-cols-2">
+            {g.items.map((m) => (
+              <Label key={m.key} htmlFor={`${id}-${m.key}`}
+                className={cn("cursor-pointer items-start gap-3 rounded-lg border p-3 font-normal transition-colors hover:bg-accent/40 has-[[data-state=checked]]:border-primary has-[[data-state=checked]]:bg-primary/10",
+                  !m.available && "cursor-not-allowed opacity-60")}>
+                <RadioGroupItem id={`${id}-${m.key}`} value={m.key} disabled={!m.available && m.key !== value} className="mt-0.5" />
+                <span className="grid gap-1">
+                  <span className="font-medium">{m.label}</span>
+                  <span className="text-xs text-muted-foreground">{modeHint(m)}</span>
+                </span>
+              </Label>
+            ))}
+          </div>
+        </div>
       ))}
     </RadioGroup>
   );

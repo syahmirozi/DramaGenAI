@@ -207,6 +207,26 @@ Built with 4 parallel sub-agents against a shared contract (schemas, storage, me
 - Clip benchmarks now visible in Analytics: wan5b 242 s, ltx23_q3 328 s, ltx23 426 s, wan14b 488 s per clip.
 - Tests: 63 passing (series 15, insights 9, publish 9).
 
+## 7f. Keyframe collages fixed + cloud video providers (2026-10-22)
+
+**Problem (Fate's Mirror, anime):** about half of the 62 keyframes were stacked manga panels (2–4 frames on top of each other), so the video models animated several "shots" in one clip. qwen2.5vl noticed ("collage of four frames") but still scored some 7/10, so they were kept.
+
+- **Cause:** IPAdapter Plus-Face ran from step 0 over the whole 768×1344 canvas. On a tall frame with a close-up, the face embedding was applied everywhere and the model filled the height with more faces. Animagine's negative prompt had no panel tags.
+- **A/B, same seeds** (6 bad shots × 2 seeds, `projects/7ce8c6a6bf/episodes/ep01/kf_test/index.html`):
+
+  | Variant | Collages |
+  |---|---|
+  | A: old settings | 9/12 |
+  | B: + panel negatives | 4/12 |
+  | C: B + IPAdapter `start_at` 0.3 (**shipped**) | 0/12 |
+  | D: C with IPAdapter Plus (whole look) | 0/12 |
+
+  C and D look about the same; with C, outfits follow the prompt better (Ash's red shirt + green cape). Two-person shots still blend skin/outfits between people.
+- **Fix:** `KF_REF_START = 0.3` (IPAdapter joins after the text has set the composition), `PANEL_NEGATIVE` tags for both styles, a pixel seam detector (`visuals.panel_seam`: a row whose jump spans the width while nearby rows are smooth; on the 62 old frames it separated collages (≥22) from single frames (≤18) perfectly) that re-rolls a collage right away (`PANEL_RETRIES = 2`, no VLM swap), and a `panels` count in the VLM QC that caps the score at 2.
+- Still open: multi-person shots often drop a person; characters drift from the design (see Roadmap).
+
+**Cloud video providers:** `cloud_video.py`. fal.ai queue API (one key for Seedance 2.0, Kling 3.0 Pro / 2.5 Turbo, Veo 3.1 Fast, Hailuo 02) and Replicate predictions API. OpenArt has no public API (it only has chat connectors). Keyframe sent as a JPEG data URI; result MP4 downloaded without the key. Custom endpoints can be added in Settings (model id, image input name, lengths, duration format, extra JSON). Per-job budget (default $5) is checked against the estimate before the first request; cancelling a job cancels the provider request. `video_mode` is now any registered key (strict on requests, lenient on stored projects). `GET /api/video-models` feeds every picker. Compare works with cloud keys too (`--models ltx23,fal_kling3`).
+
 ## 8. Decisions
 
 | Topic | Decision |

@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
-import { AnalyticsSummary, DailyStat, fmtSeconds, ModelStat, StageStat, VIDEO_MODES } from "@/api";
+import { AnalyticsSummary, DailyStat, fmtSeconds, ModelStat, StageStat } from "@/api";
+import { videoModeInfo } from "@/lib/videoModes";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   ChartConfig, ChartContainer, ChartLegend, ChartLegendContent, ChartTooltip, ChartTooltipContent,
@@ -17,7 +18,7 @@ const dayTick = (d: string) => {
   const t = new Date(`${d}T00:00:00`);
   return isNaN(+t) ? d : t.toLocaleDateString(undefined, { month: "short", day: "numeric" });
 };
-const modelLabel = (m: string) => VIDEO_MODES.find((v) => v.value === m)?.label ?? m;
+const modelLabel = (m: string) => videoModeInfo(m)?.label ?? m;
 const shortModel = (m: string) => m.replace(/\.(safetensors|gguf|ckpt)$/i, "").replace(/^kokoro:/, "");
 
 function ChartCard({ title, description, children, className }:

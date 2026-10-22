@@ -1,6 +1,6 @@
 # DramaGenAI — Project Overview
 
-*Last updated: 2026-10-19 (series, analytics, publish). Keep this file current; detailed build history and benchmarks are in [PLAN.md](../PLAN.md).*
+*Last updated: 2026-10-22 (keyframe collage fix, cloud video providers). Keep this file current; detailed build history and benchmarks are in [PLAN.md](../PLAN.md).*
 
 ## Goal
 
@@ -34,6 +34,8 @@ flowchart TD
 | — | Video model upgrade | ✅ Done | Wan 2.2 14B + LTX-2.3 HQ added; comparison page |
 | — | Series + episodes | ✅ Built (needs API restart) | Series bible, storyline, shared characters, cover; episodes in `projects/<sid>/episodes/epNN/` |
 | — | Analytics + Publish pages, shadcn UI | ✅ Built (needs UI build + API restart) | Dock: Series · Analytics · Publish · Settings |
+| — | Keyframe collage fix | ✅ Built (needs API restart) | IPAdapter starts at 30%, panel negatives, pixel collage check + re-roll, VLM `panels` cap |
+| — | Cloud video providers | ✅ Built (needs deploy) | fal.ai + Replicate; Seedance 2.0, Kling 3.0/2.5, Veo 3.1 Fast, Hailuo 02, custom models; keys + budget in Settings |
 | 6 | n8n automation | ⬜ Optional | Batch/scheduled generation, auto-posting |
 
 ## Current defaults
@@ -43,6 +45,8 @@ flowchart TD
 | Script writer | Local Ollama `qwen2.5:14b-instruct-q4_K_M` (switchable to OpenAI) | Settings page / `data/settings.json` |
 | Image models | RealVisXL 5 (realistic), Animagine XL 4 (anime) | `workflows.STYLES` |
 | Video default for new projects | `wan5b` | `schemas.ProjectCreate.video_mode` |
+| Cloud video budget | $5 per clips job (estimate checked before the first request) | Settings page / `data/settings.json` |
+| Keyframe IPAdapter start | 0.3 (0 caused stacked-panel collages) | `config.KF_REF_START` |
 | Voices | Kokoro, assigned by gender | `config.VOICES` |
 | Output | 1080×1920 @24, H.264 + AAC | `config.OUT_*` |
 
@@ -60,6 +64,7 @@ flowchart TD
 | Series | Every new drama is a series; older standalone dramas can be **copied** into a series as EP 1 ("Turn into series") | 2026-10-19 |
 | UI kit | shadcn/ui + Tailwind; old hand-rolled UI files deleted; chart palette validated for dark mode + colour-blind readers | 2026-10-19 |
 | Version control | Local git repo (no remote); `projects/`, `data/`, `logs/`, build output ignored | 2026-10-19 |
+| Cloud video | fal.ai as the aggregator (OpenArt has no public API), Replicate as a second provider; paid per clip, user opts in per project | 2026-10-22 |
 | Build mode | Ask "sub-agents or inline" before long tasks | User preference |
 
 **Why ChatGPT can't replace a video model's text encoder:** models like LTX (Gemma) and MiniMax-H3 (Qwen3-VL) read the encoder's *internal hidden states*, not text. Only the model's own encoder works there. ChatGPT can still write and polish the prompts.
@@ -75,6 +80,8 @@ flowchart TD
 
 | Priority | Item | Notes |
 |---|---|---|
+| High | **Character consistency in keyframes** | Per-character SDXL tag lines (short, first), regional prompts per person (ConditioningSetMask) + IPAdapter Plus for outfit/hair, identity check against the portrait in QC; ages per episode (Leon is a baby in EP1 but 12 in the bible) |
+| High | **Multi-person shots drop people** | Regional prompting; Kling 3 `elements` (character refs) on the cloud path |
 | High | **Lip-synced dialogue (InfiniteTalk)** | Kijai ComfyUI-WanVideoWrapper; Wan 2.1 I2V 14B Q4 GGUF + InfiniteTalk adapter + wav2vec2; drives mouths from our Kokoro WAVs. Multi variant for 2 speakers |
 | High | **Mix LTX-generated audio** (ambience/SFX) under dialogue in assembly | `assemble.segment_from_clip` currently drops clip audio (`-an`) |
 | Medium | After RAM ≥32 GB: **LTX-2.5** (unsloth Q4_K_M 13.6 GB + Gemma-4 int8 encoder 15.4 GB) | Gated community Gemma-4 GGUF exists (needs a ComfyUI-GGUF patch) |

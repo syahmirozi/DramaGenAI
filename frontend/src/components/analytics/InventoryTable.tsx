@@ -1,4 +1,5 @@
-import { fmtBytes, fmtSeconds, InventoryRow, VIDEO_MODES } from "@/api";
+import { fmtBytes, fmtSeconds, InventoryRow } from "@/api";
+import { videoModeInfo } from "@/lib/videoModes";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -7,7 +8,7 @@ import { cn } from "@/lib/utils";
 import { ApiUnavailable, EmptyState } from "./common";
 import { ownerHref, seriesLabel } from "./ProjectsTable";
 
-const modeLabel = (m: string) => VIDEO_MODES.find((v) => v.value === m)?.label ?? m;
+const modeLabel = (m: string) => videoModeInfo(m)?.label ?? m;
 
 function Clips({ by }: { by: Record<string, number> }) {
   const e = Object.entries(by).filter(([, n]) => n > 0);

@@ -1,13 +1,20 @@
 // Typed client for the DramaGenAI API. Mirrors backend/app/schemas.py and the routers.
 
 export type Style = "realistic" | "anime";
-export type VideoMode = "kenburns" | "wan5b" | "wan14b" | "ltx23";
+/** "kenburns", a local ComfyUI model or a cloud model key; the live list comes from GET /api/video-models. */
+export type VideoMode = string;
 
-export const VIDEO_MODES: { value: VideoMode; label: string; hint: string }[] = [
-  { value: "kenburns", label: "Pan/zoom", hint: "fastest, no AI motion" },
-  { value: "wan5b", label: "Wan 2.2 5B", hint: "AI motion, ~4 min/shot" },
-  { value: "wan14b", label: "Wan 2.2 14B", hint: "best motion, ~8 min/shot" },
-  { value: "ltx23", label: "LTX-2.3", hint: "AI motion + sound, ~7 min/shot" },
+export interface VideoModeInfo {
+  key: VideoMode; label: string; kind: "pan" | "local" | "cloud"; hint: string;
+  provider?: "fal" | "replicate" | null; usd_per_s?: number | null; available: boolean; audio: boolean;
+}
+
+/** Shown until the live list has loaded. */
+export const VIDEO_MODES: VideoModeInfo[] = [
+  { key: "kenburns", label: "Pan/zoom", kind: "pan", hint: "fastest, no AI motion", available: true, audio: false },
+  { key: "wan5b", label: "Wan 2.2 5B", kind: "local", hint: "AI motion, ~4 min/shot", available: true, audio: false },
+  { key: "wan14b", label: "Wan 2.2 14B", kind: "local", hint: "best motion, ~8 min/shot", available: true, audio: false },
+  { key: "ltx23", label: "LTX-2.3", kind: "local", hint: "AI motion + sound, ~7 min/shot", available: true, audio: true },
 ];
 
 export const GENRES = ["romance", "revenge", "CEO romance", "family drama", "werewolf romance", "thriller", "comedy", "fantasy"];
@@ -86,12 +93,25 @@ export type Stage = "script" | "portraits" | "keyframes" | "voices" | "clips" | 
 
 // ---------- settings ----------
 
+export type CloudProvider = "fal" | "replicate";
+
+/** Online image-to-video endpoint (mirrors schemas.CloudVideoModel). */
+export interface CloudVideoModel {
+  key: string; label: string; provider: CloudProvider; endpoint: string; image_field: string; durations: number[];
+  duration_field?: string | null; duration_fmt: string; negative_field?: string | null; seed_field?: string | null;
+  extra: Record<string, unknown>; usd_per_s: number; audio: boolean; hint: string;
+}
+
 export interface Settings {
   script_provider: "ollama" | "openai"; openai_model: string; openai_base_url: string;
   openai_key_set: boolean; openai_key_hint?: string | null; openai_key_from_env: boolean;
+  cloud_keys: Record<CloudProvider, { set: boolean; hint?: string | null; from_env: boolean }>;
+  cloud_budget_usd: number;
+  custom_video_models: CloudVideoModel[];
 }
-export type SettingsUpdate = Partial<Pick<Settings, "script_provider" | "openai_model" | "openai_base_url">> & {
-  openai_api_key?: string;
+export type SettingsUpdate = Partial<Pick<Settings, "script_provider" | "openai_model" | "openai_base_url"
+  | "cloud_budget_usd" | "custom_video_models">> & {
+  openai_api_key?: string; fal_api_key?: string; replicate_api_token?: string;
 };
 export interface Health { ollama: boolean; comfyui: boolean; script_provider?: string }
 
@@ -187,6 +207,7 @@ export const api = {
   health: () => req<Health>("GET", "/api/health"),
   settings_get: () => req<Settings>("GET", "/api/settings"),
   settings_put: (data: SettingsUpdate) => req<Settings>("PUT", "/api/settings", data),
+  videoModels: () => req<VideoModeInfo[]>("GET", "/api/video-models"),
   testOpenAI: () => req<{ ok: boolean; models: string[]; model_available: boolean }>("POST", "/api/settings/openai/test"),
 
   // standalone dramas + episodes (an episode is a Project with series_id)

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Clapperboard, LoaderCircle, Rocket, Save, ScrollText } from "lucide-react";
 import { toast } from "sonner";
-import { api, Project, SeriesDetail, Stage, Story, VIDEO_MODES } from "@/api";
+import { api, Project, SeriesDetail, Stage, Story } from "@/api";
+import { modeHint, useVideoModes } from "@/lib/videoModes";
 import { JobBar } from "@/components/JobBar";
 import { PageHeader } from "@/components/PageHeader";
 import { EpisodeCharacters } from "@/components/episode/EpisodeCharacters";
@@ -29,6 +30,7 @@ export default function EpisodePage({ projectId }: { projectId: string }) {
 }
 
 function EpisodeEditor({ pid }: { pid: string }) {
+  const videoModes = useVideoModes();
   const [project, setProject] = useState<Project | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [series, setSeries] = useState<SeriesDetail | null>(null);
@@ -135,8 +137,10 @@ function EpisodeEditor({ pid }: { pid: string }) {
         <Select value={project.video_mode} disabled={busy} onValueChange={(v) => patch({ video_mode: v as Project["video_mode"] })}>
           <SelectTrigger size="sm" aria-label="Video mode"><SelectValue>{modeLabel(project.video_mode)}</SelectValue></SelectTrigger>
           <SelectContent>
-            {VIDEO_MODES.map((m) => (
-              <SelectItem key={m.value} value={m.value}>{m.label} <span className="text-xs text-muted-foreground">· {m.hint}</span></SelectItem>
+            {videoModes.map((m) => (
+              <SelectItem key={m.key} value={m.key} disabled={!m.available && m.key !== project.video_mode}>
+                {m.label} <span className="text-xs text-muted-foreground">· {modeHint(m)}</span>
+              </SelectItem>
             ))}
           </SelectContent>
         </Select>

@@ -6,7 +6,7 @@ the stored models add ids, voices and computed fields.
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Literal, Optional
+from typing import Annotated, Literal, Optional
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -120,12 +120,38 @@ class Story(BaseModel):
         return round(sum(s.duration_s for sc in self.scenes for s in sc.shots), 1)
 
 
-VideoMode = Literal["kenburns", "wan5b", "wan14b", "ltx23"]
+# "kenburns", a local ComfyUI model (wan5b, wan14b, ltx23) or a cloud model key (fal_seedance2, custom …).
+# Stored projects accept any key; requests are checked against pipeline.motion.video_modes().
+VideoMode = Annotated[str, Field(pattern=r"^[a-z0-9_]{2,40}$")]
 VIDEO_MODE_ALIASES = {"wan": "wan5b"}  # older projects
 
 
-def _video_mode(v):
-    return VIDEO_MODE_ALIASES.get(v, v)
+def _video_mode(v, strict: bool = True):
+    v = VIDEO_MODE_ALIASES.get(v, v)
+    if strict and v is not None:
+        from .pipeline.motion import video_modes  # late: motion imports this module
+        if v not in video_modes():
+            raise ValueError(f"unknown video mode {v!r}")
+    return v
+
+
+class CloudVideoModel(BaseModel):
+    """An online image-to-video endpoint (fal.ai or Replicate). Built-ins live in cloud_video.CATALOG;
+    more can be added in Settings without code."""
+    key: str = Field(pattern=r"^[a-z0-9_]{2,40}$")
+    label: str
+    provider: Literal["fal", "replicate"]
+    endpoint: str = Field(description="fal model id (fal-ai/kling-video/…) or Replicate owner/name")
+    image_field: str = "image_url"
+    durations: list[int] = Field(min_length=1, description="clip lengths (s) the API accepts")
+    duration_field: Optional[str] = "duration"
+    duration_fmt: str = Field("{s}", description='"{s}" -> "5", "{s}s" -> "5s", "int" -> 5')
+    negative_field: Optional[str] = None
+    seed_field: Optional[str] = None
+    extra: dict = Field(default_factory=dict, description="fixed inputs, e.g. resolution, aspect_ratio")
+    usd_per_s: float = Field(0.0, ge=0, description="price estimate per second of video")
+    audio: bool = False
+    hint: str = ""
 
 
 class ProjectCreate(BaseModel):
@@ -171,6 +197,11 @@ class Project(ProjectCreate):
     series_id: Optional[str] = None       # set for episodes of a series (None = standalone drama)
     episode_number: Optional[int] = None
     publish: PublishMeta = Field(default_factory=PublishMeta)
+
+    @field_validator("video_mode", mode="before")
+    @classmethod
+    def _alias(cls, v):  # stored: keep keys of models removed since
+        return _video_mode(v, strict=False)
 
 
 class ProjectSettings(BaseModel):
@@ -235,6 +266,11 @@ class Series(SeriesCreate):
     cover_seed: Optional[int] = None
     cover_prompt: Optional[str] = None
 
+    @field_validator("video_mode", mode="before")
+    @classmethod
+    def _alias(cls, v):  # stored: keep keys of models removed since
+        return _video_mode(v, strict=False)
+
 
 class SeriesUpdate(BaseModel):
     """Bible edits from the UI; omitted fields are unchanged."""
@@ -261,6 +297,11 @@ class EpisodeCreate(BaseModel):
     number: Optional[int] = None         # default: first storyline entry without an episode yet
     video_mode: Optional[VideoMode] = None
     target_seconds: Optional[int] = Field(None, ge=15, le=180)
+
+    @field_validator("video_mode", mode="before")
+    @classmethod
+    def _alias(cls, v):
+        return _video_mode(v)
 
 
 class EpisodeSummary(BaseModel):

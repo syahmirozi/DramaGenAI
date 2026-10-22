@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Bot, ChevronDown, CircleCheck, Cloud, KeyRound, LoaderCircle, PlugZap, RefreshCw, TriangleAlert } from "lucide-react";
 import { api, Health, Settings, SettingsUpdate } from "@/api";
 import { PageHeader } from "@/components/PageHeader";
+import { CloudVideoCard } from "@/components/settings/CloudVideoCard";
 import { ConfirmButton, errText, Field } from "@/components/series/shared";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -72,12 +73,12 @@ export default function SettingsPage({ onChanged }: { onChanged: () => void }) {
   const modelOptions = models.includes(s.openai_model) ? models : [s.openai_model, ...models];
   return (
     <div className="mx-auto max-w-2xl space-y-4">
-      <PageHeader title="Settings" description="Script writer, OpenAI account and service status" />
+      <PageHeader title="Settings" description="Script writer, OpenAI account, cloud video and service status" />
 
       <Card className="gap-4 py-4">
         <CardHeader className="px-4">
           <CardTitle className="text-base">Script writer</CardTitle>
-          <CardDescription>Which model writes stories, characters and shot lists. Images, video and voices always run locally.</CardDescription>
+          <CardDescription>Which model writes stories, characters and shot lists. Images and voices always run locally.</CardDescription>
         </CardHeader>
         <CardContent className="px-4">
           <RadioGroup value={s.script_provider} disabled={busy} className="grid gap-2 sm:grid-cols-2"
@@ -158,6 +159,8 @@ export default function SettingsPage({ onChanged }: { onChanged: () => void }) {
           )}
         </CardContent>
       </Card>
+
+      <CloudVideoCard s={s} onSaved={(n) => { setS(n); onChanged(); }} />
 
       <Card className="gap-3 py-4">
         <CardHeader className="px-4">

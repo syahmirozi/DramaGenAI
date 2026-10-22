@@ -19,7 +19,7 @@ import time
 from . import storage
 from .comfy_client import Comfy
 from .pipeline.common import all_shots
-from .pipeline.motion import VIDEO_MODELS, render_clip
+from .pipeline.motion import render_clip, video_modes
 
 log = logging.getLogger("compare")
 
@@ -36,11 +36,12 @@ async def run(project_id: str, shot_ids: list[str], models: list[str], seed: int
     if seconds:  # same requested length for every model (each still caps at its own max)
         shots = [s.model_copy(update={"duration_s": seconds}) for s in shots]
     comfy = Comfy()
+    modes = video_modes()
     for m in models:
         await comfy.free()  # unload the previous model family
         for shot in shots:
             rel = f"compare/{m}/{shot.id}.mp4"
-            if (pdir / rel).exists() and results.get(m, {}).get(shot.id) or m not in VIDEO_MODELS:
+            if (pdir / rel).exists() and results.get(m, {}).get(shot.id) or m not in modes or m == "kenburns":
                 print(f"[skip] {m} {shot.id}")
                 continue
             print(f"[{m}] {shot.id} ...", flush=True)
@@ -61,7 +62,14 @@ ARCHIVED = {"ltx23_q3": "LTX-2.3 Q3 (single stage, before)"}
 
 
 def label(m: str) -> str:
-    return VIDEO_MODELS[m].label if m in VIDEO_MODELS else ARCHIVED.get(m, m)
+    modes = video_modes()
+    return modes[m].label if m in modes else ARCHIVED.get(m, m)
+
+
+def cell_info(r: dict) -> str:
+    if "usd" in r:  # cloud model
+        return f'{r["seconds"]:.0f}s render · {r["duration"]}s clip · ~${r["usd"]:.2f}'
+    return f'{r["seconds"]:.0f}s render · {r["frames"]}f @ {r["fps"]}fps'
 
 
 def write_page(project, shots, models, results, out) -> None:
@@ -79,7 +87,7 @@ def write_page(project, shots, models, results, out) -> None:
             else:
                 cells.append(f'<td><video src="{m}/{s.id}.mp4" poster="../{s.keyframe}" controls loop playsinline '
                              f'preload="none"></video>'
-                             f'<div>{r["seconds"]:.0f}s render · {r["frames"]}f @ {r["fps"]}fps</div></td>')
+                             f'<div>{cell_info(r)}</div></td>')
         rows.append("<tr>" + "".join(cells) + "</tr>")
     totals = "".join(
         f"<td>{sum(r.get('seconds', 0) for r in results.get(m, {}).values()):.0f}s total</td>" for m in models)
