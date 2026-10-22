@@ -5,14 +5,18 @@ from __future__ import annotations
 import base64
 import logging
 import re
+import subprocess
+from pathlib import Path
 from typing import Optional
 
+import numpy as np
 from pydantic import BaseModel, Field
 
 from .. import config, metrics, storage, workflows
 from ..comfy_client import Comfy
 from ..ollama_client import LLMError, Ollama
 from ..schemas import Character, Project, Scene, Shot
+from .assemble import find_tool
 from .common import Progress, char_map, new_seed, noop_progress, pick_shots, require_story
 
 log = logging.getLogger(__name__)
@@ -84,9 +88,40 @@ def shot_prompt(shot: Shot, scene: Scene, chars: dict[str, Character], style: st
 
 # ---------- QC ----------
 
+PANEL_SEAM_MIN = 20.0   # seam strength that means "stacked panels"; single frames score < 20, collages 22-160
+PANEL_MARGIN = 0.15     # ignore seams in the outer 15% (floor lines, edges)
+
+
+def panel_seam(path: Path, w: int = 384, h: int = 672) -> tuple[float, float]:
+    """Find the strongest horizontal cut in a keyframe: a row where the picture jumps across most of the
+    width while the rows around it are smooth. SDXL collages stack panels top to bottom with exactly that.
+    Returns (strength, position as a fraction of height)."""
+    raw = subprocess.run([find_tool("ffmpeg"), "-v", "error", "-i", str(path), "-vf", f"scale={w}:{h}",
+                          "-f", "rawvideo", "-pix_fmt", "gray", "-"], capture_output=True, check=True).stdout
+    img = np.frombuffer(raw, np.uint8).reshape(h, w).astype(np.float32)
+    jump = np.median(np.abs(np.diff(img, axis=0)), axis=1)  # median: the cut must span the width
+    best, at = 0.0, 0
+    for y in range(int(h * PANEL_MARGIN), int(h * (1 - PANEL_MARGIN))):
+        s = float(jump[y] - np.median(np.r_[jump[y - 10:y - 2], jump[y + 3:y + 11]]))
+        if s > best:
+            best, at = s, y
+    return best, at / h
+
+
+def is_collage(path: Path) -> Optional[str]:
+    """Problem text if the frame is stacked panels, else None."""
+    try:
+        s, at = panel_seam(path)
+    except (OSError, subprocess.CalledProcessError, ValueError) as exc:
+        log.warning("panel check failed for %s: %s", path.name, exc)
+        return None
+    return f"Collage: frame split into panels (cut at {at:.0%} height)" if s >= PANEL_SEAM_MIN else None
+
+
 class QCResult(BaseModel):
     score: int = Field(ge=1, le=10, description="1-10 overall usability for this shot")
     people_count: int
+    panels: int = Field(default=1, ge=1, description="separate pictures the image is divided into; 1 = a single frame")
     problems: list[str] = Field(default_factory=list)
 
 
@@ -97,11 +132,14 @@ async def qc_image(vl: Ollama, image_path, expected: str, n_people: int) -> QCRe
         f"Intended shot: {expected}\nExpected number of clearly visible people: {n_people}\n\n"
         "Score 1-10 how usable this frame is. Deduct heavily for: wrong number of people, deformed faces "
         "or hands, extra limbs, text or watermarks, collage or split screen, or a frame that does not "
-        "match the intended shot. List concrete problems."
+        "match the intended shot. Count `panels`: how many separate pictures the image is divided into "
+        "(comic/manga panels, stacked frames, split screen); a normal film frame is 1. List concrete problems."
     )
     try:
         r, _ = await vl.chat_json([{"role": "user", "content": prompt, "images": [b64]}], QCResult,
                                   temperature=0.1, keep_alive="5m", num_ctx=4096)
+        if r.panels > 1:  # unusable for video whatever the score says (the model often still gives 7)
+            r.score = min(r.score, 2)
         return r
     except LLMError as exc:
         log.warning("QC failed for %s: %s", image_path.name, exc)
@@ -133,16 +171,26 @@ async def generate_portraits(project: Project, char_ids: Optional[list[str]] = N
 
 async def _render_keyframe(project: Project, shot: Shot, scene: Scene, chars, comfy: Comfy, refs: dict,
                            rnd: int = 0) -> tuple:
-    seed = new_seed()
+    """Render one keyframe; collages (stacked panels) are re-rolled right away, up to PANEL_RETRIES.
+    Returns (rel, seed, problem); problem is set if the last try is still a collage."""
     shot_refs = [refs[c] for c in shot.characters if c in refs][:3]
-    wf = workflows.keyframe(project.style, shot_prompt(shot, scene, chars, project.style), seed,
-                            f"dramagen/{project.id}/kf_{shot.id}", shot_refs)
-    rel = f"keyframes/{shot.id}_{seed}.png"
-    with metrics.timed("keyframes", project.id, model=checkpoint(project.style), item=shot.id,
-                       round=rnd, seed=seed, refs=len(shot_refs)):
-        files = await comfy.run(wf)
-        await comfy.download(files[0], storage.project_dir(project.id) / rel)
-    return rel, seed
+    prompt = shot_prompt(shot, scene, chars, project.style)
+    for attempt in range(1 + config.PANEL_RETRIES):
+        seed = new_seed()
+        wf = workflows.keyframe(project.style, prompt, seed, f"dramagen/{project.id}/kf_{shot.id}", shot_refs,
+                                ref_start=config.KF_REF_START)
+        rel = f"keyframes/{shot.id}_{seed}.png"
+        with metrics.timed("keyframes", project.id, model=checkpoint(project.style), item=shot.id,
+                           round=rnd, seed=seed, refs=len(shot_refs)) as m:
+            files = await comfy.run(wf)
+            await comfy.download(files[0], storage.project_dir(project.id) / rel)
+            problem = is_collage(storage.project_dir(project.id) / rel)
+            if problem:
+                m["collage"] = True
+        if not problem:
+            break
+        log.info("%s: collage on try %d, re-rolling", shot.id, attempt + 1)
+    return rel, seed, problem
 
 
 async def generate_keyframes(project: Project, shot_ids: Optional[list[str]] = None, *,
@@ -176,8 +224,8 @@ async def generate_keyframes(project: Project, shot_ids: Optional[list[str]] = N
         for i, shot in enumerate(pending):
             label = "Keyframe" if rnd == 0 else f"Retry {rnd}"
             await progress(f"{label} {shot.id} ({i + 1}/{len(pending)})", base + span * 0.7 * i / len(pending))
-            rel, seed = await _render_keyframe(project, shot, scene_of[shot.id], chars, comfy, refs, rnd)
-            candidates[shot.id].append([rel, seed, None])
+            rel, seed, problem = await _render_keyframe(project, shot, scene_of[shot.id], chars, comfy, refs, rnd)
+            candidates[shot.id].append([rel, seed, None, problem])
             if not qc:
                 shot.keyframe, shot.keyframe_seed, shot.clip = rel, seed, None
                 shot.qc_score = shot.qc_notes = None
@@ -190,6 +238,8 @@ async def generate_keyframes(project: Project, shot_ids: Optional[list[str]] = N
             cand = candidates[shot.id][-1]
             with metrics.timed("qc", project.id, model=config.VISION_MODEL, item=shot.id, round=rnd) as m:
                 cand[2] = await qc_image(vl, pdir / cand[0], shot.visual, len(shot.characters))
+                if cand[3]:  # pixel check found panels: never prefer it over a single frame
+                    cand[2].score, cand[2].problems = 1, [cand[3]] + cand[2].problems
                 m["score"] = cand[2].score
                 if cand[2].problems == ["QC unavailable"]:
                     m["fallback"] = True

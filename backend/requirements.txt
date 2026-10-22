@@ -9,3 +9,4 @@ soundfile
 pytest
 pytest-asyncio
 python-multipart
+numpy

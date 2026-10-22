@@ -110,8 +110,24 @@ def test_keyframe_workflow_masks_per_character():
     wf = workflows.keyframe("realistic", "x", 1, "p", ["a.png", "b.png"])
     classes = [n["class_type"] for n in wf.values()]
     assert classes.count("IPAdapterAdvanced") == 2 and classes.count("MaskComposite") == 2
-    solo = workflows.keyframe("anime", "x", 1, "p", ["a.png"])
+    solo = workflows.keyframe("anime", "x", 1, "p", ["a.png"], ref_start=0.3)
     assert "MaskComposite" not in [n["class_type"] for n in solo.values()]
+    ipa = next(n for n in solo.values() if n["class_type"] == "IPAdapterAdvanced")
+    assert ipa["inputs"]["start_at"] == 0.3
+    neg = next(n for n in solo.values() if n["class_type"] == "CLIPTextEncode" and "lowres" in n["inputs"]["text"])
+    assert "multiple panels" in neg["inputs"]["text"]
+
+
+def test_collage_detector(tmp_path):
+    """Two different pictures stacked = collage; one smooth picture with a hard floor edge near the bottom = fine."""
+    ff = assemble.find_tool("ffmpeg")
+    stacked, single = tmp_path / "stacked.png", tmp_path / "single.png"
+    assemble.run([ff, "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=768x640", "-f", "lavfi",
+                  "-i", "mandelbrot=s=768x704", "-filter_complex", "[0][1]vstack", "-frames:v", "1", stacked])
+    assemble.run([ff, "-v", "error", "-f", "lavfi", "-i", "gradients=s=768x1344:seed=3", "-vf",
+                  "drawbox=y=1220:w=768:h=124:c=black:t=fill", "-frames:v", "1", single])
+    assert visuals.is_collage(stacked)
+    assert visuals.is_collage(single) is None
 
 
 def test_timeline_and_ass():

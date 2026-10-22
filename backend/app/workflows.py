@@ -32,20 +32,24 @@ class StylePreset:
     cfg: float = 5.0
 
 
+# Tall SDXL frames drift into manga/storyboard layouts (stacked panels); these tags push back.
+PANEL_NEGATIVE = "comic, multiple views, split screen, multiple panels, collage, 4koma, panel border, letterboxed"
+
 STYLES = {
     "realistic": StylePreset(
         checkpoint="RealVisXL_V5.0_fp16.safetensors",
         prefix="cinematic film still, photorealistic, ",
         suffix=", dramatic cinematic lighting, shallow depth of field, 35mm film grain, highly detailed skin",
         negative="cartoon, anime, illustration, 3d render, painting, deformed, disfigured, blurry, lowres, "
-                 "bad hands, extra fingers, extra limbs, watermark, text, logo, split screen, collage",
+                 "bad hands, extra fingers, extra limbs, watermark, text, logo, " + PANEL_NEGATIVE,
         sampler="dpmpp_2m_sde", scheduler="karras"),
     "anime": StylePreset(
         checkpoint="animagine-xl-4.0-opt.safetensors",
         prefix="anime screenshot, ",
         suffix=", detailed background, cinematic lighting, masterpiece, high score, great score, absurdres",
         negative="lowres, bad anatomy, bad hands, extra digits, cropped, worst quality, low quality, low score, "
-                 "bad score, average score, signature, watermark, username, blurry, text, photo, 3d",
+                 "bad score, average score, signature, watermark, username, blurry, text, photo, 3d, "
+                 "speech bubble, " + PANEL_NEGATIVE,
         sampler="euler_ancestral", scheduler="normal"),
 }
 
@@ -78,12 +82,20 @@ def portrait(style_name: str, prompt: str, seed: int, prefix: str) -> dict:
     return g.nodes
 
 
-def _face_refs(g: Graph, model: list, refs: list[str], w: int, h: int, weight: float, end_at: float = 0.85) -> list:
-    """IPAdapter Plus-Face per ref. One ref: whole frame. Several: vertical strip attention masks
-    (left -> right) so faces don't blend."""
+IPA_FACE = "ip-adapter-plus-face_sdxl_vit-h.safetensors"
+IPA_PLUS = "ip-adapter-plus_sdxl_vit-h.safetensors"       # whole reference: hair, outfit, colours
+
+
+def _face_refs(g: Graph, model: list, refs: list[str], w: int, h: int, weight: float, end_at: float = 0.85,
+               start_at: float = 0.0, ipa_file: str = IPA_FACE) -> list:
+    """IPAdapter per ref. One ref: whole frame. Several: vertical strip attention masks
+    (left -> right) so faces don't blend.
+
+    start_at > 0 lets the text set the composition first; a face ref applied from step 0 on a tall
+    canvas tends to repeat the face top to bottom (stacked panels)."""
     if not refs:
         return model
-    ipa = g.add("IPAdapterModelLoader", ipadapter_file="ip-adapter-plus-face_sdxl_vit-h.safetensors")
+    ipa = g.add("IPAdapterModelLoader", ipadapter_file=ipa_file)
     clipv = g.add("CLIPVisionLoader", clip_name="CLIP-ViT-H-14-laion2B-s32B-b79K.safetensors")
     n = len(refs)
     strip = w // n
@@ -97,13 +109,13 @@ def _face_refs(g: Graph, model: list, refs: list[str], w: int, h: int, weight: f
                                            x=i * strip, y=0, operation="add"))
         model = out(g.add("IPAdapterAdvanced", model=model, ipadapter=out(ipa), image=out(img),
                           clip_vision=out(clipv), weight=weight if n == 1 else weight * 0.9,
-                          weight_type="linear", combine_embeds="concat", start_at=0.0, end_at=end_at,
+                          weight_type="linear", combine_embeds="concat", start_at=start_at, end_at=end_at,
                           embeds_scaling="V only", **extra))
     return model
 
 
 def keyframe(style_name: str, prompt: str, seed: int, prefix: str, refs: list[str],
-             ref_weight: float = 0.6) -> dict:
+             ref_weight: float = 0.6, ref_start: float = 0.0, ipa_file: str = IPA_FACE) -> dict:
     """Shot keyframe. `refs` are uploaded portrait names, ordered left -> right in frame.
 
     One ref: face IPAdapter over the whole frame. Several: each ref gets a vertical strip
@@ -112,7 +124,8 @@ def keyframe(style_name: str, prompt: str, seed: int, prefix: str, refs: list[st
     style = STYLES[style_name]
     g = Graph()
     ckpt, pos, neg = _sdxl_base(g, style, prompt, "")
-    model = _face_refs(g, out(ckpt, 0), refs, KEYFRAME_W, KEYFRAME_H, ref_weight)
+    model = _face_refs(g, out(ckpt, 0), refs, KEYFRAME_W, KEYFRAME_H, ref_weight, start_at=ref_start,
+                       ipa_file=ipa_file)
     _sample_and_save(g, style, model, pos, neg, out(ckpt, 2), KEYFRAME_W, KEYFRAME_H, seed, prefix)
     return g.nodes
 

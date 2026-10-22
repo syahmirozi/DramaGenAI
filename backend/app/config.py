@@ -46,6 +46,8 @@ LTX_UPSCALE = True
 # Keyframe QC (qwen2.5vl): regenerate below this score, at most this many extra tries
 QC_MIN_SCORE = 6
 QC_RETRIES = 2
+PANEL_RETRIES = 2       # immediate re-rolls when the pixel check sees stacked panels (no VLM needed)
+KF_REF_START = 0.3      # IPAdapter joins after the text has set the composition (0 = repeated faces)
 
 # Final video
 OUT_W, OUT_H, OUT_FPS = 1080, 1920, 24
