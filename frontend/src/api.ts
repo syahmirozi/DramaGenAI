@@ -1,13 +1,15 @@
 // Typed client for the DramaGenAI API. Mirrors backend/app/schemas.py and the routers.
 
 export type Style = "realistic" | "anime";
-/** "kenburns", a local ComfyUI model or a cloud model key; the live list comes from GET /api/video-models. */
+/** "kenburns", a local ComfyUI model, a model on an inference server or a cloud model key;
+ * the live list comes from GET /api/video-models. */
 export type VideoMode = string;
 
 export interface VideoModeInfo {
-  key: VideoMode; label: string; kind: "pan" | "local" | "cloud"; hint: string;
-  provider?: "fal" | "replicate" | null; usd_per_s?: number | null; available: boolean; audio: boolean;
-  scene?: boolean;   // one clip per scene, sheets as references, dialogue spoken by the model
+  key: VideoMode; label: string; kind: "pan" | "local" | "server" | "cloud"; hint: string;
+  provider?: "fal" | "replicate" | "server" | null; usd_per_s?: number | null; available: boolean; audio: boolean;
+  scene?: boolean;     // one clip per scene, sheets as references, dialogue spoken by the model
+  servers?: string[];  // kind "server": labels of the servers it renders on (in parallel)
 }
 
 /** Shown until the live list has loaded. */
@@ -116,26 +118,51 @@ export type Stage = "script" | "portraits" | "keyframes" | "voices" | "clips" | 
 
 export type CloudProvider = "fal" | "replicate";
 
-/** Online image-to-video endpoint (mirrors schemas.CloudVideoModel). */
+/** Remote image-to-video endpoint (mirrors schemas.CloudVideoModel). */
 export interface CloudVideoModel {
-  key: string; label: string; provider: CloudProvider; endpoint: string; image_field: string; durations: number[];
+  key: string; label: string; provider: CloudProvider | "server"; endpoint: string; servers?: string[];
+  image_field: string; durations: number[];
   duration_field?: string | null; duration_fmt: string; negative_field?: string | null; seed_field?: string | null;
-  extra: Record<string, unknown>; usd_per_s: number; audio: boolean; hint: string;
-  scene_adapter?: "kling3" | "seedance2_ref" | null; max_scene_s?: number;
+  extra: Record<string, unknown>; usd_per_s: number; audio: boolean; hint: string; prompt_prefix?: string;
+  scene_adapter?: "kling3" | "seedance2_ref" | "h3_ref" | null; max_scene_s?: number;
 }
 
+/** The user's own OpenAI-compatible server (vLLM, vLLM-Omni …); the key is never returned. */
+export interface InferenceServer {
+  id: string; label: string; base_url: string; key_set: boolean; key_hint?: string | null;
+  models: string[];        // from the last connection test
+  chat_models: string[];   // answered a chat request: can write scripts / check keyframes
+  video_models: string[];  // enabled as video modes
+}
+export interface ServerUpdate {
+  id?: string; label: string; base_url: string; api_key?: string;
+  models?: string[]; chat_models?: string[]; video_models?: string[];
+}
+export type LLMProvider = "ollama" | "openai" | "server";
+
 export interface Settings {
-  script_provider: "ollama" | "openai"; openai_model: string; openai_base_url: string;
+  script_provider: LLMProvider; openai_model: string; openai_base_url: string;
   openai_key_set: boolean; openai_key_hint?: string | null; openai_key_from_env: boolean;
+  script_server?: string | null; script_model?: string | null;
+  qc_provider: "ollama" | "server"; qc_server?: string | null; qc_model?: string | null;
+  servers: InferenceServer[];
   cloud_keys: Record<CloudProvider, { set: boolean; hint?: string | null; from_env: boolean }>;
   cloud_budget_usd: number;
   custom_video_models: CloudVideoModel[];
 }
 export type SettingsUpdate = Partial<Pick<Settings, "script_provider" | "openai_model" | "openai_base_url"
+  | "script_server" | "script_model" | "qc_provider" | "qc_server" | "qc_model"
   | "cloud_budget_usd" | "custom_video_models">> & {
-  openai_api_key?: string; fal_api_key?: string; replicate_api_token?: string;
+  openai_api_key?: string; fal_api_key?: string; replicate_api_token?: string; servers?: ServerUpdate[];
 };
-export interface Health { ollama: boolean; comfyui: boolean; script_provider?: string }
+export interface Health {
+  ollama: boolean; comfyui: boolean; script_provider?: string;
+  ollama_needed?: boolean;              // false: nothing runs on local Ollama, its service is kept stopped
+  servers?: Record<string, boolean>;   // inference server id -> answers /models
+}
+/** Local Ollama service vs Settings (GET /api/settings/ollama). */
+export interface OllamaStatus { needed: boolean; service?: string | null; state?: string | null; error?: string | null }
+export interface ServerTest { ok: boolean; models: { id: string; chat: boolean }[]; settings: Settings }
 
 // ---------- analytics ----------
 
@@ -250,6 +277,9 @@ export const api = {
   settings_put: (data: SettingsUpdate) => req<Settings>("PUT", "/api/settings", data),
   videoModels: () => req<VideoModeInfo[]>("GET", "/api/video-models"),
   testOpenAI: () => req<{ ok: boolean; models: string[]; model_available: boolean }>("POST", "/api/settings/openai/test"),
+  testServer: (id: string) => req<ServerTest>("POST", `/api/settings/servers/${encodeURIComponent(id)}/test`),
+  ollamaStatus: () => req<OllamaStatus>("GET", "/api/settings/ollama"),
+  ollamaApply: () => req<OllamaStatus>("POST", "/api/settings/ollama/apply"),
 
   // standalone dramas + episodes (an episode is a Project with series_id)
   projects: () => req<Project[]>("GET", "/api/projects"),

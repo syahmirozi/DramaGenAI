@@ -1,5 +1,5 @@
 """Stage 2: character reference portraits and per-shot keyframes (SDXL + IPAdapter),
-checked by qwen2.5vl and regenerated when they score low."""
+checked by a vision model (local qwen2.5vl or one on an inference server) and regenerated when they score low."""
 from __future__ import annotations
 
 import base64
@@ -9,10 +9,11 @@ import subprocess
 from pathlib import Path
 from typing import Optional
 
+import httpx
 import numpy as np
 from pydantic import BaseModel, Field
 
-from .. import config, metrics, storage, workflows
+from .. import config, llm as llm_choice, metrics, storage, workflows
 from ..comfy_client import Comfy
 from ..ollama_client import LLMError, Ollama
 from ..schemas import Character, Project, Scene, Shot
@@ -143,7 +144,7 @@ def small_jpeg_b64(path: Path, width: int = 384) -> str:
     return base64.b64encode(raw).decode()
 
 
-async def qc_image(vl: Ollama, image_path, expected: str, n_people: int,
+async def qc_image(vl: llm_choice.LLM, image_path, expected: str, n_people: int,
                    refs: Optional[list[tuple[str, Path]]] = None) -> QCResult:
     """refs: (name, reference image) per character; the frame is checked against them (identity drift)."""
     images, ref_note = [], ""
@@ -177,7 +178,7 @@ async def qc_image(vl: Ollama, image_path, expected: str, n_people: int,
             r.score = min(r.score, config.QC_MIN_SCORE - 1)
             r.problems = [f"Off-model vs reference: {', '.join(off)}"] + r.problems
         return r
-    except LLMError as exc:
+    except (LLMError, RuntimeError, httpx.HTTPError) as exc:  # bad JSON, server error or offline
         log.warning("QC failed for %s: %s", image_path.name, exc)
         return QCResult(score=config.QC_MIN_SCORE, people_count=n_people, problems=["QC unavailable"])
 
@@ -246,18 +247,19 @@ async def _render_keyframe(project: Project, shot: Shot, scene: Scene, chars, co
 
 
 async def generate_keyframes(project: Project, shot_ids: Optional[list[str]] = None, *,
-                             comfy: Optional[Comfy] = None, vl: Optional[Ollama] = None,
+                             comfy: Optional[Comfy] = None, vl: Optional[llm_choice.LLM] = None,
                              progress: Progress = noop_progress, qc: bool = True) -> None:
     story = require_story(project)
     comfy = comfy or Comfy()
-    vl = vl or Ollama(model=config.VISION_MODEL)
+    vl = vl or llm_choice.vision_llm()
+    local_vl = isinstance(vl, Ollama)  # shares the GPU with SDXL; a server's model doesn't
     pdir = storage.project_dir(project.id)
     chars = char_map(project)
     scene_of = {s.id: sc for sc in story.scenes for s in sc.shots}
     shots = pick_shots(project, shot_ids)
 
     from . import sheets
-    await Ollama().unload()  # free the script model's VRAM for SDXL
+    await llm_choice.free_local()  # free the local LLMs' VRAM for SDXL
     looks_used = {(cid, scene_of[s.id].looks.get(cid, sheets.DEFAULT))
                   for s in shots for cid in s.characters if cid in chars}
     if not project.series_id:  # episodes got theirs from the series (sheets.ensure_episode_refs)
@@ -295,11 +297,13 @@ async def generate_keyframes(project: Project, shot_ids: Optional[list[str]] = N
                 storage.save(project)
         if not qc:
             break
-        await comfy.free()
+        if local_vl:
+            await comfy.free()
         for i, shot in enumerate(pending):
             await progress(f"Checking {shot.id} ({i + 1}/{len(pending)})", base + span * (0.7 + 0.3 * i / len(pending)))
             cand = candidates[shot.id][-1]
-            with metrics.timed("qc", project.id, model=config.VISION_MODEL, item=shot.id, round=rnd) as m:
+            with metrics.timed("qc", project.id, model=getattr(vl, "model", config.VISION_MODEL), item=shot.id,
+                               round=rnd) as m:
                 cand[2] = await qc_image(vl, pdir / cand[0], shot.visual, len(shot.characters),
                                          _qc_refs(chars, shot, scene_of[shot.id], pdir))
                 if cand[3]:  # pixel check found panels: never prefer it over a single frame
@@ -307,7 +311,8 @@ async def generate_keyframes(project: Project, shot_ids: Optional[list[str]] = N
                 m["score"] = cand[2].score
                 if cand[2].problems == ["QC unavailable"]:
                     m["fallback"] = True
-        await Ollama(model=config.VISION_MODEL).unload()
+        if local_vl:
+            await vl.unload()
         # keep the best candidate so far on each shot
         for shot in pending:
             best = max(candidates[shot.id], key=lambda c: c[2].score)

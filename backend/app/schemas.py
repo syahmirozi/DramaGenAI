@@ -171,12 +171,15 @@ def _video_mode(v, strict: bool = True):
 
 
 class CloudVideoModel(BaseModel):
-    """An online image-to-video endpoint (fal.ai or Replicate). Built-ins live in cloud_video.CATALOG;
-    more can be added in Settings without code."""
+    """An image-to-video endpoint: fal.ai, Replicate, or a model on the user's own inference server
+    (vLLM-Omni /v1/videos). Built-ins live in cloud_video.CATALOG; server models come from Settings
+    (cloud_video.server_models); more can be added in Settings without code."""
     key: str = Field(pattern=r"^[a-z0-9_]{2,40}$")
     label: str
-    provider: Literal["fal", "replicate"]
-    endpoint: str = Field(description="fal model id (fal-ai/kling-video/…) or Replicate owner/name")
+    provider: Literal["fal", "replicate", "server"]
+    endpoint: str = Field(description="fal model id (fal-ai/kling-video/…), Replicate owner/name, or the server's model id")
+    servers: list[str] = Field(default_factory=list,
+                               description="provider 'server': inference server ids; several = clips render in parallel")
     image_field: str = "image_url"
     durations: list[int] = Field(min_length=1, description="clip lengths (s) the API accepts")
     duration_field: Optional[str] = "duration"
@@ -187,9 +190,10 @@ class CloudVideoModel(BaseModel):
     usd_per_s: float = Field(0.0, ge=0, description="price estimate per second of video")
     audio: bool = False
     hint: str = ""
+    prompt_prefix: str = Field("", description="put before every per-shot prompt, e.g. how to use the reference image")
     # scene mode: one multi-shot clip per scene (or per <=max_scene_s chunk of it) with character sheets
     # as references and the dialogue spoken by the model (lip-synced); see pipeline/scene_clips.py
-    scene_adapter: Optional[Literal["kling3", "seedance2_ref"]] = None
+    scene_adapter: Optional[Literal["kling3", "seedance2_ref", "h3_ref"]] = None
     max_scene_s: int = Field(15, ge=3, le=60)
 
 

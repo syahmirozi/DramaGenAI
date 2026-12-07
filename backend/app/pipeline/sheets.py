@@ -14,9 +14,10 @@ import subprocess
 from pathlib import Path
 from typing import Optional, Union
 
+import httpx
 from pydantic import BaseModel
 
-from .. import metrics, prompts, storage, workflows
+from .. import llm as llm_choice, metrics, prompts, storage, workflows
 from ..comfy_client import Comfy
 from ..ollama_client import LLMError, Ollama, free_comfy
 from ..schemas import Character, Location, Look, Project, Series
@@ -173,7 +174,7 @@ async def ensure_tags(owner: Owner, llm=None, *, force: bool = False, progress: 
         with metrics.timed("tags", owner.id, model=getattr(llm, "model", "llm"), items=len(want_c) + len(want_l)):
             d = await _ask(llm, prompt, VisualTagsDraft, check, "visual tags", progress, 0.05)
         got_c, got_l = {t.id: t for t in d.characters}, {t.id: t.tags for t in d.locations}
-    except (LLMError, RuntimeError, ValueError, OSError) as exc:  # bad JSON, Ollama 500, no key, offline
+    except (LLMError, RuntimeError, ValueError, OSError, httpx.HTTPError) as exc:  # bad JSON, 500, no key, offline
         log.warning("visual tags failed, using descriptions: %s", exc)
         got_c, got_l = {}, {}
     for key, c, lk in looks:
@@ -256,7 +257,7 @@ async def generate_sheets(owner: Owner, targets: Optional[list[tuple[str, str]]]
         return []
     await progress("Tagging characters", 0.0)
     await ensure_tags(owner, llm, progress=progress)
-    await Ollama().unload()
+    await llm_choice.free_local()
     comfy = comfy or Comfy()
     for i, (cid, lid) in enumerate(todo):
         c = chars[cid]
@@ -309,7 +310,7 @@ async def generate_plates(series: Series, loc_ids: Optional[list[str]] = None, *
     if not todo:
         return []
     await ensure_tags(series, llm, progress=progress)
-    await Ollama().unload()
+    await llm_choice.free_local()
     comfy = comfy or Comfy()
     for i, loc in enumerate(todo):
         await progress(f"Location {loc.name} ({i + 1}/{len(todo)})", 0.1 + 0.9 * i / len(todo))

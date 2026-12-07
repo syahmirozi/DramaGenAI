@@ -1,6 +1,7 @@
 """DramaGenAI API.  Run from backend/:  .venv\\Scripts\\uvicorn app.main:app --port 8000"""
 from __future__ import annotations
 
+import asyncio
 import logging
 import mimetypes
 from contextlib import asynccontextmanager
@@ -12,7 +13,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import config, routes_insights, routes_publish, routes_series, settings_store, storage
+from . import (config, llm as llm_choice, ollama_service, routes_insights, routes_publish, routes_series,
+               settings_store, storage)
 from .deps import ensure_idle as _ensure_idle, load_project as _load
 from .jobs import Job, manager as jobs
 from .openai_client import OpenAIChat
@@ -30,6 +32,10 @@ mimetypes.add_type("text/javascript", ".js")
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     jobs.start()
+    try:  # Ollama runs only while a setting uses it (also after a reboot)
+        await asyncio.to_thread(ollama_service.apply)
+    except Exception as exc:  # unreadable settings etc.: never block startup
+        logging.getLogger(__name__).warning("Ollama service check failed: %s", exc)
     yield
     await jobs.stop()
 
@@ -52,16 +58,25 @@ for _r in (routes_series.router, routes_insights.router, routes_publish.router):
     app.include_router(_r)
 
 
+async def _up(client: httpx.AsyncClient, url: str, headers: Optional[dict] = None) -> bool:
+    try:
+        return (await client.get(url, headers=headers)).status_code == 200
+    except httpx.HTTPError:
+        return False
+
+
 @app.get("/api/health")
 async def health():
-    out = {"script_provider": settings_store.load().script_provider}
+    """Local engines, each inference server, and whether local Ollama is used at all."""
+    s = settings_store.load()
+    out = {"script_provider": s.script_provider, "ollama_needed": llm_choice.ollama_needed(s)}
     async with httpx.AsyncClient(timeout=3) as client:
-        for name, url in (("ollama", f"{config.OLLAMA_URL}/api/tags"),
-                          ("comfyui", f"{config.COMFY_URL}/system_stats")):
-            try:
-                out[name] = (await client.get(url)).status_code == 200
-            except httpx.HTTPError:
-                out[name] = False
+        checks = [_up(client, f"{config.OLLAMA_URL}/api/tags"), _up(client, f"{config.COMFY_URL}/system_stats")]
+        checks += [_up(client, f"{x.base_url}/models", {"Authorization": f"Bearer {x.api_key}"} if x.api_key else None)
+                   for x in s.servers]
+        res = await asyncio.gather(*checks)
+    out["ollama"], out["comfyui"] = res[0], res[1]
+    out["servers"] = {x.id: ok for x, ok in zip(s.servers, res[2:])}
     return out
 
 
@@ -72,10 +87,44 @@ def get_settings():
 
 @app.put("/api/settings", response_model=settings_store.SettingsPublic)
 def put_settings(data: settings_store.SettingsUpdate):
-    s = settings_store.update(data)
-    if s.script_provider == "openai" and not s.effective_key():
-        raise HTTPException(400, "add an OpenAI API key before switching scripts to OpenAI")
+    before = llm_choice.ollama_needed(settings_store.load())
+    try:
+        s = settings_store.update(data)
+    except ValueError as exc:  # e.g. OpenAI without key, server without model: nothing is saved
+        raise HTTPException(400, str(exc))
+    if llm_choice.ollama_needed(s) != before:  # local <-> server: start or stop the Ollama service
+        ollama_service.apply(s)
     return settings_store.public(s)
+
+
+@app.get("/api/settings/ollama")
+def ollama_status():
+    """Is local Ollama used by any setting, and is its service running?"""
+    return ollama_service.status()
+
+
+@app.post("/api/settings/ollama/apply")
+def ollama_apply():
+    """Start or stop the Ollama service to match the settings (e.g. after it was changed by hand)."""
+    return ollama_service.apply()
+
+
+@app.post("/api/settings/servers/{server_id}/test")
+async def test_server(server_id: str):
+    """List the server's models, find which answer chat requests (the rest can be video models) and
+    remember both on the server entry."""
+    s = settings_store.load()
+    srv = s.server(server_id)
+    if not srv:
+        raise HTTPException(404, "no such server")
+    try:
+        found = await OpenAIChat(srv.api_key, "", srv.base_url, name=srv.label).probe()
+    except Exception as exc:
+        raise HTTPException(400, str(exc))
+    ids = [m["id"] for m in found]
+    srv.models, srv.chat_models = ids, [m["id"] for m in found if m["chat"]]
+    settings_store.save(s)
+    return {"ok": True, "models": found, "settings": settings_store.public(s)}
 
 
 @app.get("/api/video-models", response_model=list[motion.VideoModeInfo])

@@ -5,13 +5,14 @@ Status, roadmap and decisions: [docs/PROJECT_OVERVIEW.md](docs/PROJECT_OVERVIEW.
 
 ## What this is
 
-A **local AI short-drama generator**: premise → script → character portraits → keyframes → video clips → voices → a vertical 1080×1920 MP4 with subtitles. Everything runs on one Windows PC. Optional: ChatGPT (OpenAI API key) can write the scripts. A web UI, built phone-first, is served on the LAN.
+A **local AI short-drama generator**: premise → script → character portraits → keyframes → video clips → voices → a vertical 1080×1920 MP4 with subtitles. Everything runs on one Windows PC by default. Optional: ChatGPT (OpenAI API key) can write the scripts, and the user's own **inference servers** (2× DGX Spark with vLLM / vLLM-Omni on the LAN) can write scripts, check keyframes and render video. A web UI, built phone-first, is served on the LAN.
 
 ```mermaid
 flowchart LR
   UI[React UI<br/>frontend/dist] <-->|REST + WS /ws/jobs| API[FastAPI backend<br/>:8000]
   API --> OL[Ollama :11434<br/>qwen2.5:14b script, qwen2.5vl:7b QC]
   API -.optional.-> OAI[OpenAI API<br/>script writer]
+  API -.optional.-> SRV[Inference servers<br/>vLLM / vLLM-Omni, e.g. DGX Spark<br/>chat, vision, /v1/videos]
   API -->|API-format workflows| CU[ComfyUI :8188<br/>SDXL, IPAdapter, Wan, LTX]
   API --> TTS[Kokoro TTS<br/>in-process, CPU]
   API --> FF[ffmpeg assembly]
@@ -53,6 +54,7 @@ Episode scripts use the bible + a recap of earlier episodes + this and the next 
 | `ltx23` | LTX-2.3 distilled Q4_K_M GGUF + Gemma-3 12B GGUF, 2-stage (x2 latent upscale), **with audio** | 576×1024 @24 | ~7 min |
 | `fal_kling3_scene`, `fal_seedance2_scene` | **Cloud scene mode** (`pipeline/scene_clips.py`): one clip per scene (chunks ≤15 s), character sheets as references, dialogue spoken by the model with lip-sync; shots point at their window (`clip_offset_s`), assembly uses the clip's audio (`clip_audio`) | 720p | paid per clip |
 | `fal_*`, custom | **Cloud** (`cloud_video.py`): fal.ai / Replicate, e.g. Seedance 2.0, Kling 3.0, Veo 3.1 Fast, Hailuo 02; custom models from Settings | provider's | ~1–3 min, paid per clip |
+| `srv_<model>`, `srv_<model>_scene` | **Inference server** (`cloud_video.server_models`): video models switched on in Settings → Inference servers; vLLM-Omni `/v1/videos` multipart jobs. MiniMax H3 / FastH3 Omni = Ref2VA (references "Picture 1..", 768×1344, 4–15 s, with sound), per shot or per scene (`h3_ref`). Same model on several servers = clips in parallel | 768×1344 @24 (H3) | ~4–8 min per 4–5 s clip on one DGX Spark, free |
 
 Legacy value `"wan"` is aliased to `wan5b` in `schemas.py`. `video_mode` is any key from `motion.video_modes()` (checked on requests, not on stored projects). Cloud jobs check the provider key and the per-job budget before the first request.
 
@@ -68,9 +70,11 @@ backend/app/
   workflows.py       ComfyUI API-format graphs built in code (Graph/out helpers)
   comfy_client.py    upload / run / download / free
   ollama_client.py   chat_json with JSON-schema output; free_comfy()
-  openai_client.py   same interface over Chat Completions (structured output)
+  openai_client.py   same interface over Chat Completions (structured output, images for vision); also inference servers
+  llm.py             which LLM does what (script writer, keyframe check) from Settings; free_local() unloads Ollama only if used
+  ollama_service.py  starts/stops the DramaGen-Ollama service (sc.exe) so it only runs while a setting uses it
   cloud_video.py     fal.ai / Replicate image-to-video: catalogue, request mapping, queue polling, download
-  settings_store.py  data/settings.json (script provider, OpenAI key — never returned to clients)
+  settings_store.py  data/settings.json (LLM providers, inference servers, OpenAI/fal/Replicate keys — never returned to clients)
   deps.py            shared route helpers (load_project/load_series/ensure_idle)
   routes_series.py   /api/series… + /api/projects/{id}/sync-characters
   routes_insights.py /api/analytics/…, /api/system, /api/logs
@@ -127,6 +131,9 @@ cd frontend; npm run build
 # restart after backend changes — needs an Administrator shell (or Servy Manager)
 Restart-Service DramaGen-API        # also: DramaGen-ComfyUI, DramaGen-Ollama
 
+# local Ollama off/on by hand (the API does it itself when Settings → Language models change); admin
+powershell -ExecutionPolicy Bypass -File scripts\set_ollama_service.ps1 -Mode Off   # or -Mode Auto
+
 # models
 D:\ComfyUI\venv\Scripts\python.exe scripts\download_models.py [wan14b] [ltx23] [ltx23hq]
 
@@ -142,7 +149,8 @@ UI dev with hot reload: `cd frontend; npm run dev` → http://localhost:5173 (pr
 
 ## Rules and gotchas
 
-- **The GPU is shared.** Free ComfyUI (`Comfy.free()` / `free_comfy()`) before Ollama calls, and unload Ollama (`Ollama.unload()`) before ComfyUI work. Run one model family at a time. The job queue already has a single worker; keep it that way.
+- **The GPU is shared.** Free ComfyUI (`Comfy.free()` / `free_comfy()`) before Ollama calls, and unload Ollama (`llm.free_local()`) before ComfyUI work. Run one model family at a time. The job queue already has a single worker; keep it that way. LLMs and video on an inference server don't touch the local GPU: skip the freeing there (check `isinstance(llm, Ollama)`).
+- **Local Ollama may be stopped on purpose** when scripts and keyframe checks run on a server (`ollama_service`). Never call Ollama directly from a stage; go through `llm.script_llm()` / `llm.vision_llm()` / `llm.free_local()`.
 - **16 GB RAM:** keep big models at ≤Q4 GGUF and prefer GGUF text encoders. LTX-2.5 and MiniMax-H3 do not fit until RAM is ≥32 GB.
 - **Don't start manual uvicorn/ComfyUI/Ollama** on 8000/8188/11434; the Servy services own those ports. Restarting a service needs admin, so ask the user.
 - **PowerShell 5.1:** don't use `$ErrorActionPreference="Stop"` around native exes that log to stderr (ComfyUI); `&&` isn't available.

@@ -78,12 +78,13 @@ export function ConfirmButton({ title, description, confirmLabel = "Continue", d
   );
 }
 
-/** Video mode picker as radio cards with timing/price hints: local models first, then cloud (paid) ones. */
+/** Video mode picker as radio cards with timing/price hints: this PC, then the user's servers, then cloud (paid). */
 export function VideoModeRadio({ value, onChange, disabled, id = "vm" }:
   { value: VideoMode; onChange: (v: VideoMode) => void; disabled?: boolean; id?: string }) {
   const modes = useVideoModes();
   const groups = [
-    { title: "On this PC", items: modes.filter((m) => m.kind !== "cloud") },
+    { title: "On this PC", items: modes.filter((m) => m.kind === "pan" || m.kind === "local") },
+    { title: "Your servers", items: modes.filter((m) => m.kind === "server") },
     { title: "Cloud · paid per clip", items: modes.filter((m) => m.kind === "cloud") },
   ].filter((g) => g.items.length);
   return (

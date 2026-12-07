@@ -254,6 +254,22 @@ The second half of the video's workflow: generate a whole scene per request with
 - UI (`VideoEditor.tsx`): sequential preview (speed, freeze, CSS filter approximation, text/caption overlays), clip timeline, split at playhead, reorder, duplicate, delete, trim/speed/filter/transition/freeze inspector, text editor, save/reset/render.
 - Default edit = one clip per shot of the latest assembled cut.
 
+## 7j. Inference servers: vLLM on DGX Spark (2026-12-07)
+
+The user has two DGX Sparks running vLLM / vLLM-Omni on the LAN (first one: `http://192.168.0.201:8000/v1`, vLLM 0.34.0, serving `FastVideo/FastH3-Omni-NVFP4-QAD`).
+
+- **Settings → Inference servers** (`settings_store.InferenceServer`): name, URL (`http://` and `/v1` added), optional key (masked like the others). **Test** lists `/v1/models` and sends a 1-token chat request to each model: the ones that answer are chat models, the rest can be switched on as video models.
+- **Language models** (`llm.py`): script writer = this PC (Ollama) / OpenAI / a chat model on a server; keyframe check = this PC (qwen2.5vl) / a vision model on a server. `OpenAIChat` sends the QC images as `image_url` parts. With a remote checker, SDXL stays loaded between keyframe rounds (no `comfy.free()`).
+- **Ollama only when used** (`ollama_service.py`): if neither role uses local Ollama, the API stops `DramaGen-Ollama` and sets it to manual start (`sc.exe`, the API runs as LocalSystem); switching back sets it to automatic and starts it. Also applied when the API starts. Fallback for a hand-started API: `scripts\set_ollama_service.ps1 -Mode Off|Auto` (admin). Every `Ollama().unload()` now goes through `llm.free_local()`, which skips Ollama when unused and tolerates it being stopped.
+- **Video on servers** (`cloud_video.py`, provider `"server"`): OpenAI-style `/v1/videos` job with multipart uploads → poll `/videos/{id}` → download `/videos/{id}/content`; cancelling a job sends `DELETE`. Enabled models become modes (`srv_<model>`); one model enabled on several servers = one mode whose clips/scene chunks render in parallel, one per server (`run_pool`). No budget (free).
+- **MiniMax H3 / FastH3 Omni** (Ref2VA only): `size=768x1344` (short edge must be 768), `seconds` 4–15, `extra_params={"task":"ref2va"}`, references as repeated `input_references`, called "Picture 1.." in prompts. Two modes: per shot (keyframe as Picture 1) and **scenes** (`h3_ref` adapter: opening keyframe, each person's sheet front, location plate, timed shots with spoken lines; the clip's sound replaces Kokoro like the cloud scene modes).
+- Found while testing: timeline guides (pin the keyframe as frame 0) are rejected on FastH3 ("require base H3 weights"), so per-shot clips follow the keyframe as a reference, not exactly. Other vLLM-Omni video models get a generic first-frame preset (`input_reference`, 720×1280).
+
+| Benchmark (DGX Spark, FastH3-Omni NVFP4 QAD) | Result |
+|---|---|
+| 4 s, 768×1344, 1 reference | 256 s, 96 frames @24, H.264 + 32 kHz stereo AAC |
+| 5 s, earlier jobs on the server | 255–455 s |
+
 ## 8. Decisions
 
 | Topic | Decision |

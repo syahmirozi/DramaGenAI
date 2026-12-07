@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
-import { Bot, ChevronDown, CircleCheck, Cloud, KeyRound, LoaderCircle, PlugZap, RefreshCw, TriangleAlert } from "lucide-react";
+import { ChevronDown, CircleCheck, KeyRound, LoaderCircle, PlugZap, RefreshCw, TriangleAlert } from "lucide-react";
 import { api, Health, Settings, SettingsUpdate } from "@/api";
 import { PageHeader } from "@/components/PageHeader";
 import { CloudVideoCard } from "@/components/settings/CloudVideoCard";
+import { InferenceServersCard } from "@/components/settings/InferenceServersCard";
+import { LanguageModelsCard } from "@/components/settings/LanguageModelsCard";
 import { ConfirmButton, errText, Field } from "@/components/series/shared";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -10,8 +12,6 @@ import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
@@ -59,6 +59,7 @@ export default function SettingsPage({ onChanged }: { onChanged: () => void }) {
     setS(await api.settings_put(data));
     onChanged();
   });
+  const saved = (n: Settings) => { setS(n); onChanged(); refreshHealth(); };
 
   if (!s) {
     return (
@@ -73,22 +74,11 @@ export default function SettingsPage({ onChanged }: { onChanged: () => void }) {
   const modelOptions = models.includes(s.openai_model) ? models : [s.openai_model, ...models];
   return (
     <div className="mx-auto max-w-2xl space-y-4">
-      <PageHeader title="Settings" description="Script writer, OpenAI account, cloud video and service status" />
+      <PageHeader title="Settings" description="Language models, inference servers, OpenAI account, cloud video and service status" />
 
-      <Card className="gap-4 py-4">
-        <CardHeader className="px-4">
-          <CardTitle className="text-base">Script writer</CardTitle>
-          <CardDescription>Which model writes stories, characters and shot lists. Images and voices always run locally.</CardDescription>
-        </CardHeader>
-        <CardContent className="px-4">
-          <RadioGroup value={s.script_provider} disabled={busy} className="grid gap-2 sm:grid-cols-2"
-            onValueChange={(v) => v !== s.script_provider && update({ script_provider: v as Settings["script_provider"] })}>
-            <ProviderOption value="ollama" icon={Bot} title="Local (Ollama)" sub="qwen2.5 14B · free · private" />
-            <ProviderOption value="openai" icon={Cloud} title="ChatGPT (OpenAI)" disabled={!s.openai_key_set}
-              sub={s.openai_key_set ? s.openai_model : "add an API key first"} />
-          </RadioGroup>
-        </CardContent>
-      </Card>
+      <LanguageModelsCard s={s} onSaved={saved} />
+
+      <InferenceServersCard s={s} health={health} onSaved={saved} />
 
       <Card className="gap-4 py-4">
         <CardHeader className="px-4">
@@ -142,7 +132,7 @@ export default function SettingsPage({ onChanged }: { onChanged: () => void }) {
                   {!s.openai_key_from_env && (
                     <ConfirmButton variant="outline" size="sm" className="w-fit" disabled={busy} destructive confirmLabel="Remove key"
                       title="Remove the saved OpenAI key?" description="Scripts switch back to the local Ollama model."
-                      onConfirm={() => update({ openai_api_key: "", script_provider: "ollama" })}>
+                      onConfirm={() => update({ openai_api_key: "", ...(s.script_provider === "openai" ? { script_provider: "ollama" as const } : {}) })}>
                       Remove saved key
                     </ConfirmButton>
                   )}
@@ -160,19 +150,20 @@ export default function SettingsPage({ onChanged }: { onChanged: () => void }) {
         </CardContent>
       </Card>
 
-      <CloudVideoCard s={s} onSaved={(n) => { setS(n); onChanged(); }} />
+      <CloudVideoCard s={s} onSaved={saved} />
 
       <Card className="gap-3 py-4">
         <CardHeader className="px-4">
           <CardTitle className="text-base">Services</CardTitle>
-          <CardDescription>Local engines on this PC.</CardDescription>
+          <CardDescription>Engines on this PC and your inference servers.</CardDescription>
           <CardAction>
             <Button variant="ghost" size="icon-sm" aria-label="Refresh status" onClick={refreshHealth}><RefreshCw /></Button>
           </CardAction>
         </CardHeader>
         <CardContent className="flex flex-wrap gap-2 px-4">
-          <ServiceBadge name="Ollama" ok={health?.ollama} />
+          <ServiceBadge name="Ollama" ok={health?.ollama} idle={health?.ollama_needed === false && !health?.ollama} />
           <ServiceBadge name="ComfyUI" ok={health?.comfyui} />
+          {(s.servers ?? []).map((x) => <ServiceBadge key={x.id} name={x.label} ok={health?.servers?.[x.id]} />)}
           {health?.script_provider && <Badge variant="outline">scripts: {health.script_provider}</Badge>}
         </CardContent>
       </Card>
@@ -180,27 +171,13 @@ export default function SettingsPage({ onChanged }: { onChanged: () => void }) {
   );
 }
 
-function ProviderOption({ value, icon: Icon, title, sub, disabled }:
-  { value: string; icon: typeof Bot; title: string; sub: string; disabled?: boolean }) {
-  return (
-    <Label htmlFor={`sp-${value}`}
-      className={cn("cursor-pointer items-start gap-3 rounded-lg border p-3 font-normal transition-colors hover:bg-accent/40",
-        "has-[[data-state=checked]]:border-primary has-[[data-state=checked]]:bg-primary/10", disabled && "cursor-not-allowed opacity-60")}>
-      <RadioGroupItem id={`sp-${value}`} value={value} disabled={disabled} className="mt-0.5" />
-      <Icon className="size-5 shrink-0 text-muted-foreground" />
-      <span className="grid min-w-0 gap-1">
-        <span className="font-medium">{title}</span>
-        <span className="truncate text-xs text-muted-foreground">{sub}</span>
-      </span>
-    </Label>
-  );
-}
-
-function ServiceBadge({ name, ok }: { name: string; ok?: boolean }) {
+/** idle: stopped on purpose (nothing uses it), shown grey instead of red. */
+function ServiceBadge({ name, ok, idle }: { name: string; ok?: boolean; idle?: boolean }) {
   return (
     <Badge variant="secondary" className="gap-1.5">
-      <span className={cn("size-2 rounded-full", ok == null ? "animate-pulse bg-muted-foreground" : ok ? "bg-success" : "bg-destructive")} />
-      {name} {ok == null ? "…" : ok ? "up" : "down"}
+      <span className={cn("size-2 rounded-full", ok == null ? "animate-pulse bg-muted-foreground"
+        : ok ? "bg-success" : idle ? "bg-muted-foreground/50" : "bg-destructive")} />
+      {name} {ok == null ? "…" : ok ? "up" : idle ? "off (not used)" : "down"}
     </Badge>
   );
 }

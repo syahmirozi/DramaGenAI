@@ -1,20 +1,25 @@
-"""Online image-to-video models (fal.ai, Replicate) with the same contract as the local ComfyUI ones:
+"""Remote image-to-video models with the same contract as the local ComfyUI ones:
 keyframe + motion prompt in, MP4 out.
 
-fal.ai is the main aggregator (Seedance, Kling, Veo, Hailuo, Wan … behind one key). Replicate works the
-same way for models hosted there. Keys live in data/settings.json or the env (FAL_KEY,
-REPLICATE_API_TOKEN) and only ever go into request headers, never URLs or logs.
+- fal.ai is the main aggregator (Seedance, Kling, Veo, Hailuo, Wan … behind one key). Replicate works the
+  same way for models hosted there. Keys live in data/settings.json or the env (FAL_KEY,
+  REPLICATE_API_TOKEN) and only ever go into request headers, never URLs or logs.
+- provider "server": the user's own vLLM-Omni servers (e.g. DGX Sparks), OpenAI-style /v1/videos with
+  multipart uploads. Video models enabled on a server in Settings become modes here (server_models);
+  the same model on several servers renders clips in parallel (run_pool). Free, so no budget check.
 More models can be added in Settings (custom_video_models) without code.
 """
 from __future__ import annotations
 
 import asyncio
 import base64
+import json
 import logging
+import re
 import subprocess
 import time
 from pathlib import Path
-from typing import Awaitable, Callable, Optional
+from typing import Any, Awaitable, Callable, Optional, Union
 
 import httpx
 
@@ -29,6 +34,9 @@ FAL_REST = "https://rest.fal.ai"            # storage uploads (same flow as the 
 REPLICATE_API = "https://api.replicate.com/v1"
 POLL_S = 5.0
 TIMEOUT_S = 1800
+SERVER_TIMEOUT_S = 7200   # own servers queue jobs; a 15 s H3 scene clip can take ~20 min on one DGX Spark
+H3_SIZE = "768x1344"      # MiniMax H3 needs a 768 px short edge; 9:16-ish, multiples of 32
+H3_RE = re.compile(r"(^|[^a-z0-9])(fast)?h3([^a-z0-9]|$)")
 
 # Prices are fal list prices (2026-10) for the settings below; only used for estimates and the budget cap.
 CATALOG: list[CloudVideoModel] = [
@@ -71,10 +79,73 @@ class CloudError(RuntimeError):
     pass
 
 
+def _slug(model_id: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "_", model_id.rsplit("/", 1)[-1].lower()).strip("_")[:28] or "model"
+
+
+def server_models(s: settings_store.Settings) -> list[CloudVideoModel]:
+    """Video modes for the models enabled on inference servers. One model id on several servers = one
+    mode whose clips are spread over all of them."""
+    pools: dict[str, list[str]] = {}
+    for srv in s.servers:
+        for mid in srv.video_models:
+            pools.setdefault(mid, []).append(srv.id)
+    out = []
+    for mid, ids in pools.items():
+        name, where = mid.rsplit("/", 1)[-1], " + ".join(s.server(i).label for i in ids)
+        key = "srv_" + _slug(mid)
+        if H3_RE.search(mid.lower()):  # MiniMax H3 / FastH3 Omni: reference images -> video with sound
+            base = dict(provider="server", endpoint=mid, servers=ids, image_field="input_references",
+                        durations=list(range(4, 16)), duration_field="seconds", seed_field="seed", audio=True,
+                        extra={"size": H3_SIZE, "extra_params": {"task": "ref2va"}})
+            out.append(CloudVideoModel(key=key, label=f"{name} · {where}", **base,
+                                       prompt_prefix="Same people, outfits and place as Picture 1, filmed as a live "
+                                                     "shot from that framing.",
+                                       hint="your server · keyframe as reference, with sound"))
+            out.append(CloudVideoModel(key=key + "_scene", label=f"{name} · scenes · {where}", **base,
+                                       scene_adapter="h3_ref", max_scene_s=15,
+                                       hint="your server · whole scene per clip, sheets as refs, spoken dialogue"))
+        else:  # other vLLM-Omni image-to-video models (Wan, LTX …): keyframe as the first frame
+            out.append(CloudVideoModel(key=key, label=f"{name} · {where}", provider="server", endpoint=mid,
+                                       servers=ids, image_field="input_reference", durations=list(range(2, 11)),
+                                       duration_field="seconds", seed_field="seed", negative_field="negative_prompt",
+                                       extra={"size": "720x1280"}, hint="your server · image to video"))
+    return out
+
+
 def models(s: Optional[settings_store.Settings] = None) -> dict[str, CloudVideoModel]:
-    """Built-ins plus the user's custom models (a custom key replaces a built-in one)."""
+    """Built-ins, models on the user's inference servers, then custom models (a custom key replaces the others)."""
     s = s or settings_store.load()
-    return {m.key: m for m in [*CATALOG, *s.custom_video_models]}
+    return {m.key: m for m in [*CATALOG, *server_models(s), *s.custom_video_models]}
+
+
+def server_pool(m: CloudVideoModel, s: Optional[settings_store.Settings] = None) -> list[settings_store.InferenceServer]:
+    """The configured servers a 'server' model runs on (missing ones are skipped)."""
+    s = s or settings_store.load()
+    return [srv for i in m.servers if (srv := s.server(i))]
+
+
+def workers(m: CloudVideoModel, s: Optional[settings_store.Settings] = None) -> list:
+    """One worker per server for server models (parallel), else a single one."""
+    return server_pool(m, s) if m.provider == "server" else [None]
+
+
+async def run_pool(pool: list, items: list, fn: Callable[[Any, Any], Awaitable[None]]) -> None:
+    """fn(item, worker) for every item; each worker takes the next item when it is free."""
+    todo = list(items)
+
+    async def work(w):
+        while todo:
+            await fn(todo.pop(0), w)
+
+    tasks = [asyncio.ensure_future(work(w)) for w in pool]
+    try:
+        await asyncio.gather(*tasks)
+    except BaseException:  # one failed or the job was cancelled: stop the others too
+        for t in tasks:
+            t.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        raise
 
 
 def pick_duration(m: CloudVideoModel, want_s: float) -> int:
@@ -88,7 +159,12 @@ def estimate_usd(m: CloudVideoModel, want_s: float) -> float:
 
 
 def require_key(m: CloudVideoModel, s: Optional[settings_store.Settings] = None) -> str:
-    key = (s or settings_store.load()).cloud_key(m.provider)
+    s = s or settings_store.load()
+    if m.provider == "server":  # servers carry their own (optional) key
+        if not server_pool(m, s):
+            raise ValueError(f"{m.label}: its inference server is no longer in Settings")
+        return ""
+    key = s.cloud_key(m.provider)
     if not key:
         name = "fal.ai API key" if m.provider == "fal" else "Replicate API token"
         raise ValueError(f"{m.label} needs a {name}; add it in Settings")
@@ -119,8 +195,11 @@ async def fal_upload(c: httpx.AsyncClient, key: str, data: bytes, name: str) -> 
     return d["file_url"]
 
 
-async def image_ref(c: httpx.AsyncClient, provider: str, key: str, path: Path) -> str:
-    """A URL for a local image: fal storage for fal (data URIs are meant for tiny files), else a data URI."""
+async def image_ref(c: httpx.AsyncClient, provider: str, key: str, path: Path) -> Union[str, Path]:
+    """A URL for a local image: fal storage for fal (data URIs are meant for tiny files), else a data URI.
+    Servers get the file itself (multipart upload)."""
+    if provider == "server":
+        return path
     data = jpeg_bytes(path)
     if provider == "fal":
         try:
@@ -130,8 +209,10 @@ async def image_ref(c: httpx.AsyncClient, provider: str, key: str, path: Path) -
     return "data:image/jpeg;base64," + base64.b64encode(data).decode()
 
 
-def build_input(m: CloudVideoModel, image_uri: str, prompt: str, negative: str, duration: int,
+def build_input(m: CloudVideoModel, image_uri: Union[str, Path], prompt: str, negative: str, duration: int,
                 seed: Optional[int]) -> dict:
+    if m.prompt_prefix:
+        prompt = f"{m.prompt_prefix} {prompt}"
     data = {"prompt": prompt, m.image_field: image_uri, **m.extra}
     if m.duration_field:
         data[m.duration_field] = duration if m.duration_fmt == "int" else m.duration_fmt.format(s=duration)
@@ -167,9 +248,10 @@ def find_video_url(out) -> Optional[str]:
 Tick = Optional[Callable[[float], Awaitable[None]]]
 
 
-async def _poll(c: httpx.AsyncClient, t0: float, on_tick: Tick, status: str) -> None:
-    if time.monotonic() - t0 > TIMEOUT_S:
-        raise CloudError(f"timed out after {TIMEOUT_S}s (last status {status})")
+async def _poll(c: httpx.AsyncClient, t0: float, on_tick: Tick, status: str, timeout: float = 0) -> None:
+    timeout = timeout or TIMEOUT_S
+    if time.monotonic() - t0 > timeout:
+        raise CloudError(f"timed out after {timeout:.0f}s (last status {status})")
     if on_tick:
         await on_tick(time.monotonic() - t0)
     await asyncio.sleep(POLL_S)
@@ -228,13 +310,71 @@ async def _run_replicate(c: httpx.AsyncClient, m: CloudVideoModel, data: dict, k
     return url
 
 
+def server_form(m: CloudVideoModel, data: dict) -> tuple[dict, list]:
+    """Request dict -> multipart (form fields, files): image paths become JPEG uploads, dicts become JSON."""
+    form, files = {"model": m.endpoint}, []
+    for k, v in data.items():
+        vals = v if isinstance(v, list) else [v]
+        if vals and all(isinstance(x, Path) for x in vals):
+            files += [(k, (p.stem + ".jpg", jpeg_bytes(p), "image/jpeg")) for p in vals]
+        elif v is not None:
+            form[k] = json.dumps(v) if isinstance(v, (dict, list)) else str(v).lower() if isinstance(v, bool) else str(v)
+    return form, files
+
+
+async def _run_server(c: httpx.AsyncClient, m: CloudVideoModel, data: dict,
+                      srv: settings_store.InferenceServer, on_tick: Tick) -> tuple[str, dict]:
+    """vLLM-Omni async video job: POST /videos, poll /videos/{id}, return (content URL, headers)."""
+    h = {"Authorization": f"Bearer {srv.api_key}"} if srv.api_key else {}
+    base, who = srv.base_url.rstrip("/"), f"{m.label} on {srv.label}"
+    form, files = server_form(m, data)
+    try:
+        r = await c.post(f"{base}/videos", data=form, files=files or None, headers=h)
+    except httpx.HTTPError as exc:
+        raise CloudError(f"{srv.label} unreachable ({base}): {type(exc).__name__} {exc}") from exc
+    if r.status_code >= 400:
+        raise CloudError(f"{who} rejected the request: {_error(r)}")
+    job, t0 = r.json(), time.monotonic()
+    vid = job["id"]
+    try:
+        while job.get("status") not in ("completed", "failed"):
+            await _poll(c, t0, on_tick, job.get("status", "?"), SERVER_TIMEOUT_S)
+            try:
+                st = await c.get(f"{base}/videos/{vid}", headers=h)
+            except httpx.HTTPError as exc:  # network blip: the server keeps rendering, ask again
+                log.warning("%s: status check failed (%s), retrying", who, exc)
+                continue
+            if st.status_code == 404:
+                raise CloudError(f"{who}: job {vid} disappeared from the server")
+            if st.status_code < 400:
+                job = st.json()
+    except asyncio.CancelledError:  # job cancelled in the UI: free the server too
+        try:
+            await c.delete(f"{base}/videos/{vid}", headers=h)
+        except httpx.HTTPError:
+            pass
+        raise
+    if job["status"] == "failed":
+        err = job.get("error") or {}
+        raise CloudError(f"{who} failed: {err.get('message') if isinstance(err, dict) else err}"[:600])
+    return f"{base}/videos/{vid}/content", h
+
+
 async def submit(c: httpx.AsyncClient, m: CloudVideoModel, data: dict, key: str, dest: Path,
-                 on_tick: Tick = None) -> None:
-    """Run a request on the model's provider and save the resulting MP4 at `dest`."""
-    run = _run_fal if m.provider == "fal" else _run_replicate
-    url = await run(c, m, data, key, on_tick)
+                 on_tick: Tick = None, server: Optional[settings_store.InferenceServer] = None) -> None:
+    """Run a request on the model's provider and save the resulting MP4 at `dest`.
+    Server models run on `server` (default: the first of the model's servers)."""
+    h: dict = {}  # fal/Replicate result URLs are public: never send a key there
+    if m.provider == "server":
+        srv = server or next(iter(server_pool(m)), None)
+        if not srv:
+            raise CloudError(f"{m.label}: its inference server is no longer in Settings")
+        url, h = await _run_server(c, m, data, srv, on_tick)
+    else:
+        run = _run_fal if m.provider == "fal" else _run_replicate
+        url = await run(c, m, data, key, on_tick)
     dest.parent.mkdir(parents=True, exist_ok=True)
-    async with c.stream("GET", url, timeout=300) as r:
+    async with c.stream("GET", url, headers=h, timeout=300) as r:
         r.raise_for_status()
         with dest.open("wb") as f:
             async for chunk in r.aiter_bytes():
@@ -242,13 +382,17 @@ async def submit(c: httpx.AsyncClient, m: CloudVideoModel, data: dict, key: str,
 
 
 async def render(m: CloudVideoModel, image: Path, prompt: str, negative: str, want_s: float, dest: Path,
-                 *, seed: Optional[int] = None, on_tick: Tick = None) -> dict:
-    """Animate `image` with a cloud model and save the MP4 at `dest`. Returns timing/cost info."""
+                 *, seed: Optional[int] = None, on_tick: Tick = None,
+                 server: Optional[settings_store.InferenceServer] = None) -> dict:
+    """Animate `image` with a remote model and save the MP4 at `dest`. Returns timing/cost info."""
     key = require_key(m)
     duration = pick_duration(m, want_s)
     t0 = time.monotonic()
     async with httpx.AsyncClient(timeout=120) as c:
         data = build_input(m, await image_ref(c, m.provider, key, image), prompt, negative, duration, seed)
-        await submit(c, m, data, key, dest, on_tick)
-    return {"seed": seed, "duration": duration, "usd": estimate_usd(m, want_s), "provider": m.provider,
+        await submit(c, m, data, key, dest, on_tick, server)
+    info = {"seed": seed, "duration": duration, "usd": estimate_usd(m, want_s), "provider": m.provider,
             "seconds": round(time.monotonic() - t0, 1)}
+    if server:
+        info["server"] = server.id
+    return info

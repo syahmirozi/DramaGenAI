@@ -1,4 +1,4 @@
-// Live list of video modes (pan/zoom, local ComfyUI models, cloud models) shared by every picker.
+// Live list of video modes (pan/zoom, local ComfyUI models, inference-server models, cloud models) shared by every picker.
 import { useEffect, useSyncExternalStore } from "react";
 import { api, VIDEO_MODES, VideoModeInfo } from "@/api";
 
@@ -27,6 +27,7 @@ export const usd = (n: number) => `$${n < 1 ? n.toFixed(2) : n.toFixed(n < 10 ? 
 
 /** One-line hint; cloud models show price per second and whether the key is missing. */
 export function modeHint(m: VideoModeInfo): string {
+  if (m.kind === "server") return m.available ? m.hint : `${m.hint} · server removed in Settings`;
   if (m.kind !== "cloud") return m.hint;
   const parts = [m.hint, m.usd_per_s != null ? `~${usd(m.usd_per_s)}/s` : ""];
   if (!m.available) parts.push(`needs ${m.provider === "fal" ? "fal.ai key" : "Replicate token"}`);

@@ -14,7 +14,7 @@ from typing import Optional
 
 from pydantic import BaseModel, Field
 
-from .. import config, metrics, prompts, storage, workflows
+from .. import config, llm as llm_choice, metrics, prompts, storage, workflows
 from ..comfy_client import Comfy
 from ..ollama_client import Ollama, free_comfy
 from ..schemas import (Character, CharacterDraft, EpisodePlan, EpisodePlanDraft, OutlineDraft, Project,
@@ -311,7 +311,7 @@ async def generate_cover(series: Series, prompt: Optional[str] = None, use_chara
                                  progress=scaled(progress, 0, 0.4))
         refs = [await comfy.upload(sdir / c.portrait, f"{series.id}_{c.id}.png")
                 for c in leads if c.portrait and (sdir / c.portrait).is_file()]
-    await Ollama().unload()
+    await llm_choice.free_local()
     text = (prompt or "").strip() or cover_prompt(series, leads)
     seed = new_seed()
     await progress("Painting the cover", 0.5)

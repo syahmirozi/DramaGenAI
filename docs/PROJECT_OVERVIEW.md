@@ -1,6 +1,6 @@
 # DramaGenAI — Project Overview
 
-*Last updated: 2026-10-22 (keyframe collage fix, cloud video providers). Keep this file current; detailed build history and benchmarks are in [PLAN.md](../PLAN.md).*
+*Last updated: 2026-12-07 (inference servers: vLLM on DGX Spark for scripts, keyframe checks and video). Keep this file current; detailed build history and benchmarks are in [PLAN.md](../PLAN.md).*
 
 ## Goal
 
@@ -39,13 +39,16 @@ flowchart TD
 | — | Video editor (Publish page) | ✅ Built (needs deploy) | Clips from the assembled cut: split/trim/reorder/duplicate, speed 0.25–2x, 8 filters, 7 transitions, freeze ending, text overlays, re-timed captions; render becomes the publish source |
 | — | Cloud scene mode | ✅ Built, **not live-tested** (user asked to wait) | `fal_kling3_scene`, `fal_seedance2_scene`: one clip per scene, sheets as refs, dialogue spoken with lip-sync |
 | — | Cloud video providers | ✅ Built (needs deploy) | fal.ai + Replicate; Seedance 2.0, Kling 3.0/2.5, Veo 3.1 Fast, Hailuo 02, custom models; keys + budget in Settings |
+| — | Inference servers (vLLM / DGX Spark) | ✅ Built (needs deploy) | Settings: add server + test; scripts and keyframe check on this PC (Ollama) or a server; Ollama service stopped when unused; server video models as modes (MiniMax H3 per shot + scenes), parallel across servers |
 | 6 | n8n automation | ⬜ Optional | Batch/scheduled generation, auto-posting |
 
 ## Current defaults
 
 | Setting | Value | Where |
 |---|---|---|
-| Script writer | Local Ollama `qwen2.5:14b-instruct-q4_K_M` (switchable to OpenAI) | Settings page / `data/settings.json` |
+| Script writer | Local Ollama `qwen2.5:14b-instruct-q4_K_M` (switchable to OpenAI or a chat model on an inference server) | Settings page / `data/settings.json` |
+| Keyframe check | Local Ollama `qwen2.5vl:7b` (switchable to a vision model on an inference server) | Settings page |
+| Local Ollama service | Runs only while scripts or the keyframe check use it | `ollama_service.py` |
 | Image models | RealVisXL 5 (realistic), Animagine XL 4 (anime) | `workflows.STYLES` |
 | Video default for new projects | `wan5b` | `schemas.ProjectCreate.video_mode` |
 | Cloud video budget | $5 per clips job (estimate checked before the first request) | Settings page / `data/settings.json` |
@@ -68,6 +71,7 @@ flowchart TD
 | UI kit | shadcn/ui + Tailwind; old hand-rolled UI files deleted; chart palette validated for dark mode + colour-blind readers | 2026-10-19 |
 | Version control | Local git repo (no remote); `projects/`, `data/`, `logs/`, build output ignored | 2026-10-19 |
 | Cloud video | fal.ai as the aggregator (OpenArt has no public API), Replicate as a second provider; paid per clip, user opts in per project | 2026-10-22 |
+| Inference servers | The user's own OpenAI-compatible servers (2× DGX Spark, vLLM / vLLM-Omni) are a provider for scripts, keyframe checks and video; choose "this PC" or "server" per role; local Ollama must not idle when unused | 2026-12-07 |
 | Build mode | Ask "sub-agents or inline" before long tasks | User preference |
 
 **Why ChatGPT can't replace a video model's text encoder:** models like LTX (Gemma) and MiniMax-H3 (Qwen3-VL) read the encoder's *internal hidden states*, not text. Only the model's own encoder works there. ChatGPT can still write and polish the prompts.
@@ -77,7 +81,9 @@ flowchart TD
 
 - Should **LTX-2.3 HQ** become the default video mode for new projects (instead of `wan5b`)?
 - Hostname `neowhite`: the user follows `docs/neowhite-hostname.md` (router reservation + rename + router DNS); the firewall rule for port 8000 is still needed.
-- RAM upgrade (2×8 GB → 32 GB, or 64 GB) decides when to try LTX-2.5 / MiniMax-H3.
+- RAM upgrade (2×8 GB → 32 GB, or 64 GB) decides when to try LTX-2.5 locally (MiniMax-H3 now runs on the DGX Spark).
+- The second DGX Spark: its URL, and what it serves (a chat/vision model for scripts + QC, or a second H3 for parallel clips)?
+- Compare the H3 modes (per shot vs scenes) against LTX-2.3 HQ on the same episode.
 
 ## Roadmap / backlog
 
@@ -88,7 +94,7 @@ flowchart TD
 | High | **Lip-synced dialogue (InfiniteTalk)** | Kijai ComfyUI-WanVideoWrapper; Wan 2.1 I2V 14B Q4 GGUF + InfiniteTalk adapter + wav2vec2; drives mouths from our Kokoro WAVs. Multi variant for 2 speakers |
 | High | **Mix LTX-generated audio** (ambience/SFX) under dialogue in assembly | `assemble.segment_from_clip` currently drops clip audio (`-an`) |
 | Medium | After RAM ≥32 GB: **LTX-2.5** (unsloth Q4_K_M 13.6 GB + Gemma-4 int8 encoder 15.4 GB) | Gated community Gemma-4 GGUF exists (needs a ComfyUI-GGUF patch) |
-| Medium | After RAM ≥32–64 GB: **MiniMax-H3 `ref2va`** (character reference → consistent faces, with audio) | Runs via stable-diffusion.cpp (`sd-cli`), Qwen3-VL 32B encoder ≥13 GB; check licence territory |
+| Medium | **MiniMax-H3 `ref2va` on the DGX Spark**: first live episode, then compare with LTX-2.3 | Built as `srv_fasth3_omni_nvfp4_qad[_scene]`; timeline guides need base H3 weights (not FastH3) |
 | Medium | Two-person shots blend faces | Better masks/regional prompting, or a reference-to-video model |
 | Medium | Final length overshoots target when lines are long | Tighten `fit_to_target` or shorten lines in the prompt |
 | Low | Wan 2.2 Animate for pose-driven action | Q3_K_M GGUF fits; reference video required |

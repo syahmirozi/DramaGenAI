@@ -6,6 +6,9 @@ with the characters' reference sheets attached and the dialogue spoken by the mo
   `multi_prompt` entry per shot with its length.
 - Seedance 2.0 (reference-to-video): up to 9 `image_urls` (@Image1..): the opening keyframe, each person's
   sheet front view and the location plate; the shots go into one prompt with their timings.
+- MiniMax H3 / FastH3 Omni on the user's vLLM-Omni server (Ref2VA): the same references as uploads,
+  named "Picture 1.." in the prompt; sound and speech come from the prompt text. Chunks render in
+  parallel when the model is enabled on several servers.
 
 Afterwards every shot of the chunk points at its window of the clip (`clip` + `clip_offset_s`), shot
 lengths become whole seconds (the windows the model was asked for), and `clip_audio` tells assembly to
@@ -112,7 +115,7 @@ def location_plate(project: Project, scene: Scene) -> Optional[Path]:
 
 
 async def build_request(c: httpx.AsyncClient, key: str, m: CloudVideoModel, project: Project, scene: Scene,
-                        shots: list[Shot]) -> tuple[dict, int]:
+                        shots: list[Shot], seed: Optional[int] = None) -> tuple[dict, int]:
     """(request body, clip seconds) for one chunk."""
     chars = char_map(project)
     pdir = storage.project_dir(project.id)
@@ -144,27 +147,33 @@ async def build_request(c: httpx.AsyncClient, key: str, m: CloudVideoModel, proj
             data["elements"] = elements
         return data, total
 
-    # seedance2_ref: everything is a numbered reference image
+    # seedance2_ref / h3_ref: everything is a numbered reference image (@Image1 / Picture 1)
+    h3 = m.scene_adapter == "h3_ref"
+    ref = (lambda n: f"Picture {n}") if h3 else (lambda n: f"@Image{n}")
     images, tok, lines = [], {}, [style]
     if start:
         images.append(await url(start))
-        lines.append(f"The video opens on @Image{len(images)} (same people, place and framing).")
+        lines.append(f"The video opens on {ref(len(images))} (same people, place and framing).")
     for person in cast_of(shots, chars, MAX_IMAGES - len(images) - 1):
         paths = ref_paths(project, scene, person)
         if paths:
             images.append(await url(paths[1] if len(paths) > 1 else paths[0]))  # front view: outfit + hair
-            tok[person.id] = f"@Image{len(images)}"
+            tok[person.id] = f"the {age_noun(person)} from {ref(len(images))}" if h3 else ref(len(images))
     plate = location_plate(project, scene)
     if plate and len(images) < MAX_IMAGES:
         images.append(await url(plate))
-        lines.append(f"Setting: {scene.location}, as in @Image{len(images)}, {scene.time_of_day}.")
+        lines.append(f"Setting: {scene.location}, as in {ref(len(images))}, {scene.time_of_day}.")
     else:
         lines.append(f"Setting: {scene.location}, {scene.time_of_day}, {scene.mood} mood.")
+    if h3 and not images:
+        raise ValueError(f"{m.label} needs a reference: give {shots[0].id} a keyframe or its people a sheet")
     t = 0
     for i, (sh, d) in enumerate(zip(shots, durs), 1):
         lines.append(f"Shot {i} ({t}-{t + d}s), hard cut: {shot_text(sh, chars, tok)}")
         t += d
-    data = {"prompt": " ".join(lines), "duration": str(total), **m.extra}
+    data = {"prompt": " ".join(lines), (m.duration_field or "duration"): str(total), **m.extra}
+    if m.seed_field and seed is not None:
+        data[m.seed_field] = seed % 2**31
     if images:
         data[m.image_field] = images
     return data, total
@@ -197,29 +206,38 @@ async def generate(project: Project, m: CloudVideoModel, shot_ids: Optional[list
         raise ValueError(f"{m.label}: {len(todo)} scene clips would cost about ${est:.2f}, over the "
                          f"${s.cloud_budget_usd:.2f} per-job budget (Settings). Raise it or pick fewer shots.")
     pdir = storage.project_dir(project.id)
+    done = 0
     async with httpx.AsyncClient(timeout=120) as c:
-        for i, (scene, shots) in enumerate(todo):
-            base = i / len(todo)
-            label = f"Scene clip {scene.id} {shots[0].id}–{shots[-1].id} ({i + 1}/{len(todo)}, {m.label})"
+        async def one(chunk: tuple[Scene, list[Shot]], server) -> None:
+            nonlocal done
+            scene, shots = chunk
+            where = f" on {server.label}" if server else ""
+            label = (f"Scene clip {scene.id} {shots[0].id}–{shots[-1].id} "
+                     f"({todo.index(chunk) + 1}/{len(todo)}, {m.label}{where})")
 
-            async def tick(elapsed, base=base, label=label):
-                await progress(f"{label} {elapsed:.0f}s", base)
+            async def tick(elapsed, label=label):
+                await progress(f"{label} {elapsed:.0f}s", done / len(todo))
 
-            await progress(label, base)
-            data, total = await build_request(c, key, m, project, scene, shots)
+            await progress(label, done / len(todo))
             seed = new_seed()
+            data, total = await build_request(c, key, m, project, scene, shots, seed)
             rel = f"clips/{scene.id}_{shots[0].id}-{shots[-1].id}_{m.key}_{seed}.mp4"
+            extra = {"server": server.id} if server else {}
             with metrics.timed("clips", project.id, model=m.key, item=f"{scene.id}:{shots[0].id}-{shots[-1].id}",
                                provider=m.provider, shots=len(shots), clip_s=total,
-                               usd=round(m.usd_per_s * total, 3), seed=seed):
-                await cloud_video.submit(c, m, data, key, pdir / rel, tick)
+                               usd=round(m.usd_per_s * total, 3), seed=seed, **extra):
+                await cloud_video.submit(c, m, data, key, pdir / rel, tick, server)
             durs, _ = chunk_seconds(m, shots)
             offset = 0.0
-            speaks = bool(m.audio and data.get("generate_audio", m.extra.get("generate_audio", False)))
+            speaks = bool(m.audio and data.get("generate_audio", m.extra.get("generate_audio", True)))
             for sh, d in zip(shots, durs):
                 sh.clip, sh.clip_seed, sh.clip_model = rel, seed, m.key
                 sh.clip_offset_s, sh.clip_audio = offset, speaks
                 sh.duration_s = float(min(d, max(0.0, total - offset)) or d)
                 offset += d
             storage.save(project)
+            done += 1
+
+        # one worker per inference server (chunks render in parallel), otherwise one at a time
+        await cloud_video.run_pool(cloud_video.workers(m, s), todo, one)
     await progress("Scene clips ready", 1.0)

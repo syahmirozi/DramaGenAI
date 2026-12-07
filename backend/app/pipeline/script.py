@@ -1,4 +1,4 @@
-"""Stage 1: premise -> outline -> shot list -> Story, via Ollama.
+"""Stage 1: premise -> outline -> shot list -> Story, via the script LLM (Ollama, OpenAI or a server).
 
 Two LLM calls instead of one keeps a 14B model on track. Each call is schema-constrained,
 then checked for semantic problems (unknown character ids, wrong shot count); problems are
@@ -13,7 +13,7 @@ from typing import Awaitable, Callable, Optional, TypeVar
 
 from pydantic import BaseModel
 
-from .. import config, metrics, prompts, settings_store
+from .. import config, llm as llm_choice, metrics, prompts
 from ..ollama_client import LLMError, Ollama, free_comfy
 from ..openai_client import OpenAIChat
 from ..schemas import (Character, Line, OutlineDraft, Project, Scene, Shot,
@@ -189,8 +189,11 @@ def fit_to_target(story: Story, target_seconds: float) -> Story:
 # ---------- entry points ----------
 
 def llm_name(llm) -> str:
-    """'<provider>:<model>' for metrics."""
-    return f"{'openai' if isinstance(llm, OpenAIChat) else 'ollama'}:{getattr(llm, 'model', 'unknown')}"
+    """'<provider>:<model>' for metrics (provider = ollama, openai or the inference server's name)."""
+    prov = "ollama"
+    if isinstance(llm, OpenAIChat):
+        prov = "openai" if llm.name == "OpenAI" else llm.name
+    return f"{prov}:{getattr(llm, 'model', 'unknown')}"
 
 
 async def ask_timed(stage: str, owner_id: str, item: str, llm, user_prompt: str, schema: type[T],
@@ -230,14 +233,8 @@ async def generate_shotlist(project: Project, outline: OutlineDraft, llm: Ollama
 
 
 def script_llm():
-    """The LLM chosen in Settings: local Ollama (default) or OpenAI when a key is configured."""
-    s = settings_store.load()
-    if s.script_provider == "openai":
-        key = s.effective_key()
-        if not key:
-            raise ValueError("OpenAI is selected for scripts but no API key is set (Settings)")
-        return OpenAIChat(key, s.openai_model, s.openai_base_url)
-    return Ollama()
+    """The LLM chosen in Settings: local Ollama (default), OpenAI, or a chat model on an inference server."""
+    return llm_choice.script_llm()
 
 
 async def generate_script(project: Project, llm=None, progress: Progress = _noop) -> Story:

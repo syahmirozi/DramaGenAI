@@ -286,16 +286,15 @@ def events(limit: int = 200, type: Optional[str] = None, project_id: Optional[st
 def models():
     try:
         s = settings_store.load()
-        script = {"provider": s.script_provider,
-                  "model": s.openai_model if s.script_provider == "openai" else config.SCRIPT_MODEL}
+        script, vision = settings_store.describe_llm(s, "script"), settings_store.describe_llm(s, "qc")["model"]
     except Exception:  # unreadable settings: report the default (never the key)
-        script = {"provider": "ollama", "model": config.SCRIPT_MODEL}
+        script, vision = {"provider": "ollama", "model": config.SCRIPT_MODEL}, config.VISION_MODEL
     voices = [v for vs in config.VOICES.values() for v in vs]
     if config.NARRATOR_VOICE not in voices:
         voices.append(config.NARRATOR_VOICE)
     return {
         "script": script,
-        "vision": config.VISION_MODEL,
+        "vision": vision,
         "image": [{"style": k, "checkpoint": v.checkpoint} for k, v in workflows.STYLES.items()],
         "video": [{"key": m.key, "label": m.label, "fps": m.fps, "max_s": m.max_s} for m in VIDEO_MODELS.values()],
         "tts": {"engine": "kokoro", "voices": voices},

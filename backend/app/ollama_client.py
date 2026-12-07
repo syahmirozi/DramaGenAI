@@ -57,6 +57,9 @@ class Ollama:
             raise LLMError(f"{type(exc).__name__}: {exc}"[:1500]) from exc
 
     async def unload(self) -> None:
-        """Free VRAM before ComfyUI jobs."""
-        async with httpx.AsyncClient(timeout=30) as client:
-            await client.post(f"{self.url}/api/generate", json={"model": self.model, "keep_alive": 0})
+        """Free VRAM before ComfyUI jobs (no-op when Ollama isn't running)."""
+        try:
+            async with httpx.AsyncClient(timeout=30) as client:
+                await client.post(f"{self.url}/api/generate", json={"model": self.model, "keep_alive": 0})
+        except httpx.HTTPError:
+            pass
