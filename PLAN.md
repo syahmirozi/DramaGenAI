@@ -299,6 +299,22 @@ The user has two DGX Sparks running vLLM / vLLM-Omni on the LAN (first one: `htt
 - **Sound stage:** ACE-Step 1.5 turbo AIO (template settings: shift 3, 8 steps, cfg 1) score; HunyuanVideo-Foley fp8 via phazei's nodes, speech/music in the negative prompt, mixed at 0.5 under dialogue (1.6) over music (0.12).
 - Found: the torch cu128 wheel download timed out once on this connection; uv now gets a 600 s timeout + retries.
 
+**Live test, Claude + this PC (2026-12-09), series 8b722befd5 "The Maid's Blood Debt", EP1 (9 shots, 29 s):**
+
+| Step | Result |
+|---|---|
+| Startup install | audio engine venv 11 min (torch cu128 + Kokoro + qwen-tts via uv); Qwen3-TTS models resumed after restarts; Foley node cloned + loaded; corrupt file caught by size (two writers) |
+| Series bible (Claude Sonnet) | 21 s, 3 characters with distinct `voice_style` |
+| Episode script (Claude) | 26 s, 9 shots, first try |
+| Sheets (SDXL) | 13.5 min for 3 characters |
+| Voice design (Qwen3-TTS VoiceDesign) | first 468 s (model load while ComfyUI held RAM), then 28–35 s per character; ~10 s samples |
+| Lines (Qwen3-TTS Base clone) | 7–10 s per line warm (first 130 s); narrator Kokoro |
+| Keyframes (SDXL) + Claude QC | 40–250 s per frame (RAM pressure); Claude QC 5–6 s per frame and strict: 1–3/10 (blended people, missing props); best of 3 still 2–3 |
+| Qwen-Image-Edit Q4_0, 3 refs @1 MP | never finished step 1 in 10 min: 16 GB RAM paging (2300 pages/s). Now Q3_K_S + 0.3 MP reference latents |
+| VACE 14B, 4 s @480×864, 6 steps | 901 s (another app held 2.3 GB VRAM); two distinct people, steady background |
+
+16 GB RAM lessons: an idle audio engine (~4 GB) doubled SDXL keyframe times → the app now stops it before ComfyUI work; ComfyUI needed > 240 s to start under load → 600 s limit.
+
 ## 8. Decisions
 
 | Topic | Decision |
