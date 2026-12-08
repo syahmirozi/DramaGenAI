@@ -5,6 +5,7 @@ import { Cpu, FolderOpen, LoaderCircle, Server, Sparkles, TriangleAlert } from "
 import { api, LocalEngines, Mode, RuntimeStatus, Settings, SettingsUpdate } from "@/api";
 import { ConfirmButton, errText, Field } from "@/components/series/shared";
 import { ClaudeCard } from "@/components/settings/ClaudeCard";
+import { DataFolderField } from "@/components/settings/DataFolderField";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -79,9 +80,10 @@ export function RuntimeCard({ s, rt, onSaved, onRuntime }: {
         </div>
 
         <Separator />
+        <DataFolderField />
         <form className="grid gap-2" onSubmit={(e) => { e.preventDefault(); save({ workspace: ws }, "ws"); }}>
-          <Field label={<span className="flex items-center gap-1.5"><FolderOpen className="size-4" /> Workspace folder</span>}
-            htmlFor="rt-ws" hint={`In use: ${s.workspace_active}. Series and episodes are saved here; a new folder applies on the next start (existing projects aren't moved).`}>
+          <Field label={<span className="flex items-center gap-1.5"><FolderOpen className="size-4" /> Projects folder (optional)</span>}
+            htmlFor="rt-ws" hint={`In use: ${s.workspace_active}. Only if series and episodes should live somewhere else than the data folder's projects folder. Applies on the next start; existing projects aren't moved.`}>
             <div className="flex gap-2">
               <Input id="rt-ws" value={ws} placeholder={s.workspace_active} onChange={(e) => setWs(e.target.value)} />
               <button type="submit" hidden />

@@ -13,7 +13,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import (claude_client, config, routes_insights, routes_publish, routes_series, server_media, settings_store, storage)
+from . import (claude_client, config, home, routes_insights, routes_publish, routes_series, server_media,
+               settings_store, storage)
 from .deps import ensure_idle as _ensure_idle, load_project as _load
 from .jobs import Job, manager as jobs
 from .openai_client import OpenAIChat
@@ -112,6 +113,24 @@ def put_settings(data: settings_store.SettingsUpdate):
     except ValueError as exc:  # a role pointing at a model the server doesn't serve: nothing is saved
         raise HTTPException(400, str(exc))
     return settings_store.public(s)
+
+
+@app.get("/api/home", response_model=home.HomeInfo)
+def get_home():
+    """The data folder (settings, logs, projects, engines) and whether a new one waits for a restart."""
+    return home.info()
+
+
+class HomeChoice(BaseModel):
+    path: str
+
+
+@app.put("/api/home", response_model=home.HomeInfo)
+def put_home(data: HomeChoice):
+    try:
+        return home.choose(data.path)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
 
 
 class ClaudeProbe(BaseModel):

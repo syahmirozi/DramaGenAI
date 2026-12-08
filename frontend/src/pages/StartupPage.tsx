@@ -6,6 +6,7 @@ import { Cpu, LoaderCircle, Play, Server, Sparkles, TriangleAlert } from "lucide
 import { api, Mode, RuntimeStatus, Settings } from "@/api";
 import { errText } from "@/components/series/shared";
 import { ClaudeCard } from "@/components/settings/ClaudeCard";
+import { DataFolderField } from "@/components/settings/DataFolderField";
 import { InferenceServersCard } from "@/components/settings/InferenceServersCard";
 import { RolesCard } from "@/components/settings/RolesCard";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -46,6 +47,8 @@ export default function StartupPage({ initial, onStarted }: { initial: RuntimeSt
         <h1 className="text-2xl font-semibold">DramaGenAI</h1>
         <p className="text-sm text-muted-foreground">Where should every model run this session: scripts, characters, keyframes, voices and video?</p>
       </div>
+
+      <Card className="gap-3 py-4"><CardContent className="px-4"><DataFolderField /></CardContent></Card>
 
       <RadioGroup value={mode} onValueChange={(v) => setMode(v as Mode)} className="grid gap-3 sm:grid-cols-3" disabled={busy}>
         <Choice value="local" icon={Cpu} title="This PC"

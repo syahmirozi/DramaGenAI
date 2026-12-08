@@ -189,6 +189,10 @@ export interface RuntimeStatus {
   servers: Record<string, boolean>; issues: string[];
   claude?: ClaudeStatus | null;        // Claude mode only
 }
+/** GET /api/home: the data folder (settings, logs, projects, engines); a new one applies on restart. */
+export interface HomeInfo {
+  home: string; default: string; chosen?: string | null; from_env: boolean; first_run: boolean; restart_needed: boolean;
+}
 export interface ServerTest { ok: boolean; models: { id: string; chat: boolean; url: string }[]; voices: string[]; errors?: string[]; settings: Settings }
 
 // ---------- analytics ----------
@@ -304,6 +308,8 @@ export const api = {
   settings_put: (data: SettingsUpdate) => req<Settings>("PUT", "/api/settings", data),
   videoModels: () => req<VideoModeInfo[]>("GET", "/api/video-models"),
   testServer: (id: string) => req<ServerTest>("POST", `/api/settings/servers/${encodeURIComponent(id)}/test`),
+  home: () => req<HomeInfo>("GET", "/api/home"),
+  setHome: (path: string) => req<HomeInfo>("PUT", "/api/home", { path }),
   testClaude: () => req<ClaudeTest>("POST", "/api/settings/claude/test"),
   runtime: () => req<RuntimeStatus>("GET", "/api/runtime"),
   runtimeStart: (mode: Mode, ask_on_start?: boolean) => req<RuntimeStatus>("POST", "/api/runtime/start", { mode, ask_on_start }),

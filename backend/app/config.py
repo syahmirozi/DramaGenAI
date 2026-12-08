@@ -21,18 +21,37 @@ def _load_hf_token() -> None:
 _load_hf_token()
 
 FROZEN = getattr(sys, "frozen", False)   # packaged desktop app (PyInstaller backend inside the installer)
-if FROZEN:  # read-only app files in the bundle; everything the user makes in %USERPROFILE%\DramaGenAI
-    # (not %LOCALAPPDATA%\DramaGenAI: that is the installer's program folder, replaced on update/uninstall)
-    ROOT = Path(os.environ.get("DRAMAGEN_HOME", Path.home() / "DramaGenAI"))
-    BUNDLE_DIR = Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent))
+if FROZEN:  # read-only app files in the bundle (%LOCALAPPDATA%\DramaGenAI: replaced on update/uninstall)
+    APP_DIR = Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent))
+    BUNDLE_DIR = APP_DIR
     FRONTEND_DIR = BUNDLE_DIR / "frontend"
+    DEFAULT_HOME = Path.home() / "DramaGenAI"
 else:
-    ROOT = Path(__file__).resolve().parents[2]
-    BUNDLE_DIR = ROOT
-    FRONTEND_DIR = ROOT / "frontend" / "dist"
+    APP_DIR = Path(__file__).resolve().parents[2]
+    BUNDLE_DIR = APP_DIR
+    FRONTEND_DIR = APP_DIR / "frontend" / "dist"
+    DEFAULT_HOME = APP_DIR
+
+# The data folder holds everything the app makes: data/ (settings, metrics), logs/, projects/, engines/.
+# The user picks it (Settings / startup screen); the choice lives in a tiny pointer file at a fixed place,
+# so it can sit on any drive. DRAMAGEN_HOME (env) wins, e.g. for tests.
+HOME_POINTER = Path(os.environ.get("APPDATA", Path.home())) / "DramaGenAI" / "home.json"
+
+
+def _pointer_home() -> "Path | None":
+    try:
+        import json
+        home = json.loads(HOME_POINTER.read_text(encoding="utf-8")).get("home")
+        return Path(home) if home else None
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+ROOT = Path(os.environ.get("DRAMAGEN_HOME") or _pointer_home() or DEFAULT_HOME)
 PROJECTS_DIR = Path(os.environ.get("DRAMA_PROJECTS_DIR", ROOT / "projects"))
 DATA_DIR = Path(os.environ.get("DRAMA_DATA_DIR", ROOT / "data"))      # settings.json, metrics.jsonl
 LOGS_DIR = ROOT / "logs"                                               # api, ollama, comfyui logs
+ENGINES_DIR = ROOT / "engines"                                         # audio engine venv + voice models
 
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434")
 SCRIPT_MODEL = os.environ.get("DRAMA_SCRIPT_MODEL", "qwen2.5:14b-instruct-q4_K_M")

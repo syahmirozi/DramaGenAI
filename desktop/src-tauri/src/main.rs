@@ -55,18 +55,29 @@ fn http(method: &str, path: &str) -> Option<u16> {
     std::str::from_utf8(&buf[..n]).ok()?.split_whitespace().nth(1)?.parse().ok()
 }
 
-/// Installed app: the bundled backend exe (resources/backend), logs in %USERPROFILE%\DramaGenAI\logs.
-/// From source: backend\.venv python -m app.desktop, logs in <repo>\logs.
+/// The data folder: DRAMAGEN_HOME, else the one the user chose (config.HOME_POINTER:
+/// %APPDATA%\DramaGenAI\home.json {"home": ...}), else `default`. Same rule as the backend's config.ROOT.
+fn data_home(default: PathBuf) -> PathBuf {
+    if let Ok(h) = std::env::var("DRAMAGEN_HOME") {
+        return PathBuf::from(h);
+    }
+    let pointer = std::env::var("APPDATA").map(PathBuf::from).unwrap_or_default().join("DramaGenAI").join("home.json");
+    fs::read_to_string(pointer).ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .and_then(|v| v.get("home").and_then(|h| h.as_str()).map(PathBuf::from))
+        .unwrap_or(default)
+}
+
+/// Installed app: the bundled backend exe (resources/backend). From source: backend\.venv python -m app.desktop.
+/// Logs go to <data folder>\logs either way.
 fn start_backend(bundled: Option<PathBuf>) -> Result<Option<Child>, String> {
     if http("GET", "/api/health") == Some(200) {
         return Ok(None); // a backend is already running (dev): use it, don't own it
     }
     let (mut cmd, logs, what) = match bundled {
         Some(exe) => {
-            // same folder as the backend's data (config.ROOT when frozen); not the install folder
-            let home = std::env::var("DRAMAGEN_HOME").map(PathBuf::from).unwrap_or_else(|_| {
-                std::env::var("USERPROFILE").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from(".")).join("DramaGenAI")
-            });
+            // same folder as the backend's data (config.ROOT); not the install folder
+            let home = data_home(std::env::var("USERPROFILE").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from(".")).join("DramaGenAI"));
             let mut c = Command::new(&exe);
             c.current_dir(exe.parent().unwrap_or(Path::new(".")));
             (c, home.join("logs"), exe)
@@ -79,7 +90,7 @@ fn start_backend(bundled: Option<PathBuf>) -> Result<Option<Child>, String> {
             }
             let mut c = Command::new(&py);
             c.args(["-m", "app.desktop"]).current_dir(root.join("backend"));
-            (c, root.join("logs"), py)
+            (c, data_home(root.clone()).join("logs"), py)
         }
     };
     let _ = fs::create_dir_all(&logs);
