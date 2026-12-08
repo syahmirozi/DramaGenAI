@@ -131,6 +131,6 @@ async def test_runtime_claude_mode_starts_only_comfyui_and_checks_the_cli(monkey
     rt = runtime.Runtime()
     st = await rt.start("claude")
     states = {e.name: e.state for e in st.engines}
-    assert states == {"ollama": "stopped", "comfyui": "external"}
+    assert states == {"ollama": "stopped", "comfyui": "external", "audio": "stopped"}  # audio: not installed
     assert st.mode == "claude" and st.claude["logged_in"] is False
     assert st.issues == ["Claude Code: not logged in: run `claude` once and sign in (/login)"]

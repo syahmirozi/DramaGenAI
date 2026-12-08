@@ -27,9 +27,10 @@ SETTINGS_PATH = config.DATA_DIR / "settings.json"
 
 Mode = Literal["local", "server", "claude"]
 MODE_LABELS = {"local": "This PC", "server": "Inference server", "claude": "Claude + this PC"}
-Role = Literal["script", "vision", "image", "tts"]
-ROLES: tuple[Role, ...] = ("script", "vision", "image", "tts")
-ROLE_LABELS = {"script": "scripts + tags", "vision": "keyframe check", "image": "images", "tts": "voices"}
+Role = Literal["script", "vision", "image", "tts", "voice"]
+ROLES: tuple[Role, ...] = ("script", "vision", "image", "tts")   # required in server mode
+ROLE_LABELS = {"script": "scripts + tags", "vision": "keyframe check", "image": "images", "tts": "voices",
+               "voice": "voice design (optional)"}
 CloudProvider = Literal["fal", "replicate"]
 CLOUD_ENV = {"fal": "FAL_KEY", "replicate": "REPLICATE_API_TOKEN"}  # used when no key is saved
 
@@ -76,6 +77,12 @@ class LocalEngines(BaseModel):
     # images on this PC: SDXL + IPAdapter (fast), or Qwen-Image-Edit-2511 with the sheets/plate as
     # "Picture n" references (the same prompts and reference chains as server mode)
     image_model: Literal["sdxl", "qwen_edit"] = "sdxl"
+    # extra local video models to keep installed (None = whichever are on disk); wan5b is always there
+    video_sets: Optional[list[str]] = None
+    # voices on this PC: Qwen3-TTS (a designed voice per character, cloned per line) or Kokoro's 12 voices
+    voice_engine: Literal["qwen3", "kokoro"] = "qwen3"
+    music: bool = True                       # ACE-Step score under each episode
+    foley: bool = True                       # HunyuanVideo-Foley sound effects from each clip
 
 
 class ClaudeCode(BaseModel):

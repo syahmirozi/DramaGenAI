@@ -25,4 +25,4 @@ Requirements:
 - `beats`: 6-10 different beats in order, one sentence each, describing what happens (who does what to whom), not quoted dialogue. Never repeat a beat. Beat 1 is the hook, a middle beat is the twist, the last beat is the cliffhanger.
 - The cliffhanger ends the episode on an unanswered shock that sets up the next episode.
 - The synopsis covers this episode in 4-6 sentences, ending on the cliffhanger.
-- Use the recurring characters above. `new_characters` is usually empty: add at most 2 NEW minor characters only if the plan needs someone not in the cast (e.g. a doctor, a lawyer). New characters use ids {next_ids}, need a full `appearance` (no clothing) and `wardrobe`, look distinct from the cast, and must appear in the beats.
+- Use the recurring characters above. `new_characters` is usually empty: add at most 2 NEW minor characters only if the plan needs someone not in the cast (e.g. a doctor, a lawyer). New characters use ids {next_ids}, need a full `appearance` (no clothing), `wardrobe` and `voice_style` (how they sound), look distinct from the cast, and must appear in the beats.

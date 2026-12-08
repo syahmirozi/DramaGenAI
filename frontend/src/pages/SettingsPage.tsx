@@ -5,6 +5,7 @@ import { PageHeader } from "@/components/PageHeader";
 import { errText } from "@/components/series/shared";
 import { CloudVideoCard } from "@/components/settings/CloudVideoCard";
 import { InferenceServersCard } from "@/components/settings/InferenceServersCard";
+import { ModelsCard } from "@/components/settings/ModelsCard";
 import { RolesCard } from "@/components/settings/RolesCard";
 import { RuntimeCard } from "@/components/settings/RuntimeCard";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -42,6 +43,7 @@ export default function SettingsPage({ onChanged }: { onChanged: () => void }) {
       <PageHeader title="Settings" description="Where models run, your servers, the workspace folder and cloud video" />
 
       <RuntimeCard s={s} rt={rt} onSaved={saved} onRuntime={(r) => { setRt(r); onChanged(); }} />
+      <ModelsCard s={s} onSaved={saved} />
       <RolesCard s={s} onSaved={saved} />
       <InferenceServersCard s={s} health={health} onSaved={saved} />
       <CloudVideoCard s={s} onSaved={saved} />

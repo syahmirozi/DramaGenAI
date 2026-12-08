@@ -14,13 +14,13 @@ from pydantic import BaseModel, Field
 from . import storage
 from .deps import ensure_idle, jobs, load_project, load_series
 from .jobs import Job
-from .pipeline import series as series_pipe, sheets
+from .pipeline import series as series_pipe, sheets, voice_sheets
 from .schemas import (EpisodeCreate, EpisodeSummary, Project, ProjectCreate, PublishMeta, Series, SeriesCreate,
                       SeriesDetail, SeriesUpdate)
 
 router = APIRouter(tags=["series"])
 
-SERIES_STAGES = ("outline", "portraits", "cover", "extend", "locations", "tags")
+SERIES_STAGES = ("outline", "portraits", "cover", "extend", "locations", "tags", "voices")
 COVER_EXTS = ("png", "jpg", "jpeg", "webp")
 COVER_MAX_BYTES = 15 * 1024 * 1024
 
@@ -108,7 +108,7 @@ def run_series(sid: str, stage: str, req: Optional[SeriesRunRequest] = None):
     ensure_idle(sid)
     series = load_series(sid)
     req = req or SeriesRunRequest()
-    if stage in ("portraits", "extend", "tags") and not series.characters:
+    if stage in ("portraits", "extend", "tags", "voices") and not series.characters:
         raise HTTPException(400, "write the series outline first")
 
     async def fn(progress):
@@ -125,6 +125,8 @@ def run_series(sid: str, stage: str, req: Optional[SeriesRunRequest] = None):
             await sheets.generate_plates(s, req.loc_ids, progress=progress)
         elif stage == "tags":  # re-derive every tag line from the current descriptions
             await sheets.ensure_tags(s, force=True, progress=progress)
+        elif stage == "voices":  # (re)design voice sheets; char_ids = redesign those
+            await voice_sheets.design_cast(s, req.char_ids, progress=progress)
         else:
             await series_pipe.generate_cover(s, req.prompt, req.use_characters, progress=progress)
 

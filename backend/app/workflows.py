@@ -430,3 +430,46 @@ def wan_i2v(image: str, prompt: str, negative: str, seed: int, frames: int, pref
     vid = g.add("CreateVideo", images=out(dec), fps=float(config.CLIP_FPS))
     g.add("SaveVideo", video=out(vid), filename_prefix=prefix, format="mp4", codec="h264")
     return g.nodes
+
+
+# ACE-Step 1.5 turbo (all-in-one checkpoint, native ComfyUI): an instrumental score; settings from the
+# bundled template (audio_ace_step_1_5_checkpoint: shift 3, 8 steps, cfg 1, euler/simple).
+ACE_CKPT = "ace_step_1.5_turbo_aio.safetensors"
+
+
+def ace_music(tags: str, seconds: float, seed: int, prefix: str, bpm: int = 90, key: str = "A minor",
+              lyrics: str = "[Instrumental]") -> dict:
+    g = Graph()
+    ckpt = g.add("CheckpointLoaderSimple", ckpt_name=ACE_CKPT)
+    model = g.add("ModelSamplingAuraFlow", model=out(ckpt, 0), shift=3.0)
+    pos = g.add("TextEncodeAceStepAudio1.5", clip=out(ckpt, 1), tags=tags, lyrics=lyrics, seed=seed, bpm=bpm,
+                duration=float(seconds), timesignature="4", language="en", keyscale=key, generate_audio_codes=True,
+                cfg_scale=2.0, temperature=0.85, top_p=0.9, top_k=0, min_p=0.0)
+    neg = g.add("ConditioningZeroOut", conditioning=out(pos))
+    latent = g.add("EmptyAceStep1.5LatentAudio", seconds=float(seconds), batch_size=1)
+    ks = g.add("KSampler", model=out(model), positive=out(pos), negative=out(neg), latent_image=out(latent),
+               seed=seed, steps=8, cfg=1.0, sampler_name="euler", scheduler="simple", denoise=1.0)
+    audio = g.add("VAEDecodeAudio", samples=out(ks), vae=out(ckpt, 2))
+    g.add("SaveAudio", audio=out(audio), filename_prefix=prefix)
+    return g.nodes
+
+
+# HunyuanVideo-Foley (phazei/ComfyUI-HunyuanVideo-Foley): sound effects that follow the clip's frames.
+FOLEY_MODEL = "hunyuanvideo_foley_fp8_e4m3fn.safetensors"
+FOLEY_VAE = "vae_128d_48k_fp16.safetensors"
+FOLEY_SYNC = "synchformer_state_dict_fp16.safetensors"
+FOLEY_NEGATIVE = "speech, talking, voices, dialogue, singing, music, noisy, harsh"
+
+
+def foley(video: str, prompt: str, seconds: float, seed: int, prefix: str, steps: int = 50) -> dict:
+    """`video`: an uploaded clip. Speech and music are kept out (dialogue and score are mixed separately)."""
+    g = Graph()
+    model = g.add("HunyuanModelLoader", model_name=FOLEY_MODEL, precision="bf16", quantization="auto")
+    deps = g.add("HunyuanDependenciesLoader", vae_name=FOLEY_VAE, synchformer_name=FOLEY_SYNC)
+    parts = g.add("GetVideoComponents", video=out(g.add("LoadVideo", file=video)))
+    sfx = g.add("HunyuanFoleySampler", hunyuan_model=out(model), hunyuan_deps=out(deps), frame_rate=out(parts, 2),
+                duration=float(min(60.0, max(1.0, seconds))), prompt=prompt, negative_prompt=FOLEY_NEGATIVE,
+                cfg_scale=4.5, steps=steps, sampler="euler", batch_size=1, seed=seed, force_offload=True,
+                image=out(parts, 0))
+    g.add("SaveAudio", audio=out(sfx, 0), filename_prefix=prefix)
+    return g.nodes

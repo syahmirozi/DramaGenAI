@@ -29,6 +29,7 @@ export function EpisodeCharacters({ project, story, busy, run, edit, onSync }:
         {story.characters.map((c) => (
           <CharacterCard key={c.id} c={c} urlOf={(rel) => fileUrl(project.id, rel)} busy={busy}
             onSheet={() => run("portraits", { char_ids: [c.id] })}
+            onVoice={() => run("voice_design", { char_ids: [c.id] })}
             onChange={(k, v) => edit((s) => {
               const ch = s.characters.find((x) => x.id === c.id) as Character | undefined;
               if (ch) ch[k] = v;

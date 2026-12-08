@@ -1,4 +1,5 @@
-"""Stage 3b: dialogue audio with Kokoro (CPU, in-process) in local mode, or the server's TTS model in server mode."""
+"""Stage 3b: dialogue audio. A designed voice per character (voice_sheets.py) cloned for every line, or named
+voices: Kokoro on this PC (in-process, or in the audio engine), the server's speakers in server mode."""
 from __future__ import annotations
 
 import asyncio
@@ -24,6 +25,12 @@ def _pipeline(lang_code: str):
     return KPipeline(lang_code=lang_code, repo_id="hexgrad/Kokoro-82M")
 
 
+@functools.lru_cache(maxsize=1)
+def _kokoro_installed() -> bool:
+    import importlib.util
+    return importlib.util.find_spec("kokoro") is not None
+
+
 def _speed_for(emotion: str) -> float:
     e = emotion.lower()
     if any(w in e for w in ("angry", "furious", "panic", "urgent", "excited", "shout")):
@@ -46,28 +53,58 @@ def synth(text: str, voice: str, speed: float, path) -> float:
 
 async def generate_voices(project: Project, shot_ids: Optional[list[str]] = None, *,
                           progress: Progress = noop_progress) -> None:
-    """Kokoro on this PC (local mode) or the server's TTS model (server mode, emotion as an instruction)."""
-    from .. import server_media, settings_store  # late: server_media imports cloud_video -> assemble -> voice
+    """Every dialogue line as a WAV. Characters with a voice sheet (designed sample) are cloned: Qwen3-TTS in
+    the audio engine on this PC, or the server's clone-capable TTS (Qwen3-TTS Base, Higgs TTS 3 with emotion
+    tags). Otherwise named voices: Kokoro on this PC, the server's speakers in server mode."""
+    from .. import audio_engine, server_media, settings_store  # late: server_media -> cloud_video -> assemble -> voice
+    from . import voice_sheets
     s = settings_store.load()
     server = s.mode == "server"
     chars = char_map(project)
     pdir = storage.project_dir(project.id)
     shots = pick_shots(project, shot_ids)
     lines = [(s, i, ln) for s in shots for i, ln in enumerate(s.dialogue)]
+    speakers = {ln.character_id for _, _, ln in lines if ln.character_id in chars}
+    tts_model = s.role("tts")[1] if server and s.role("tts") else ""
+    want_clone = server_media.clones(tts_model) if server else s.local.voice_engine == "qwen3"
+    local_clone = (not server and want_clone and audio_engine.CLONE in await audio_engine.models())
+    if (server and want_clone) or local_clone:
+        if await voice_sheets.ensure(project, speakers, progress=lambda m, p: progress(m, 0.2 * p)):
+            chars = char_map(project)  # samples were copied into the episode's characters
+    if local_clone:  # Qwen3-TTS shares the GPU: ComfyUI (and Ollama) let go first
+        from ..ollama_client import Ollama, free_comfy
+        await free_comfy()
+        if s.mode == "local":
+            await Ollama().unload()
+    kokoro_here = _kokoro_installed()
     for n, (shot, i, ln) in enumerate(lines):
-        await progress(f"Voice {shot.id} line {i + 1}", n / max(1, len(lines)))
+        await progress(f"Voice {shot.id} line {i + 1}", 0.2 + 0.8 * n / max(1, len(lines)))
         c = chars.get(ln.character_id)
         voice = c.voice if c else config.NARRATOR_VOICE
+        sample = pdir / c.voice_sample if c and c.voice_sample and (pdir / c.voice_sample).is_file() else None
         rel = f"audio/{shot.id}_{i}.wav"
+        speed = _speed_for(ln.emotion)
+        item = f"{shot.id}_{i}"
         if server:
-            sv = server_media.server_voice(voice, c.gender if c else None, s)
-            with metrics.timed("voices", project.id, model=f"server:{sv}", item=f"{shot.id}_{i}") as m:
-                ln.audio_s = await server_media.speech(ln.text, sv, pdir / rel, speed=_speed_for(ln.emotion),
-                                                       instructions=f"Speak {ln.emotion}." if ln.emotion else "", s=s)
+            ref = sample if want_clone else None
+            sv = "" if ref else server_media.server_voice(voice, c.gender if c else None, s)
+            with metrics.timed("voices", project.id, model=f"server:{tts_model if ref else sv}", item=item) as m:
+                ln.audio_s = await server_media.speech(ln.text, sv, pdir / rel, speed=speed, s=s, ref=ref,
+                                                       ref_text=c.voice_text if ref else None, emotion=ln.emotion,
+                                                       instructions=f"Speak {ln.emotion}." if ln.emotion else "")
                 m["audio_s"] = ln.audio_s
-        else:
-            with metrics.timed("voices", project.id, model=f"kokoro:{voice}", item=f"{shot.id}_{i}") as m:
-                ln.audio_s = await asyncio.to_thread(synth, ln.text, voice, _speed_for(ln.emotion), pdir / rel)
+        elif local_clone and sample:
+            with metrics.timed("voices", project.id, model="local:qwen3-tts-base", item=item) as m:
+                ln.audio_s = await audio_engine.speech(pdir / rel, ln.text, audio_engine.CLONE, speed=speed,
+                                                       ref=sample, ref_text=c.voice_text)
+                m["audio_s"] = ln.audio_s
+        elif kokoro_here:
+            with metrics.timed("voices", project.id, model=f"kokoro:{voice}", item=item) as m:
+                ln.audio_s = await asyncio.to_thread(synth, ln.text, voice, speed, pdir / rel)
+                m["audio_s"] = ln.audio_s
+        else:  # installed app: Kokoro lives in the audio engine
+            with metrics.timed("voices", project.id, model=f"engine-kokoro:{voice}", item=item) as m:
+                ln.audio_s = await audio_engine.speech(pdir / rel, ln.text, "kokoro", voice=voice, speed=speed)
                 m["audio_s"] = ln.audio_s
         ln.audio = rel
     # make sure every shot is long enough for its lines (+ gaps)

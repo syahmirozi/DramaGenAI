@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import base64
 import logging
+import re
 from pathlib import Path
 from typing import Optional
 
@@ -127,15 +128,67 @@ def server_voice(voice: str, gender: Optional[str], s: settings_store.Settings) 
     return pool[i % len(pool)]
 
 
+# Higgs TTS 3 takes delivery as inline tags (<|emotion:anger|>) instead of `instructions`
+HIGGS_EMOTIONS = ("elation", "amusement", "enthusiasm", "determination", "pride", "contentment", "affection",
+                  "relief", "contemplation", "confusion", "surprise", "awe", "longing", "arousal", "anger", "fear",
+                  "disgust", "bitterness", "sadness", "shame", "helplessness")
+_HIGGS_WORDS = [  # free-text emotion from the script -> Higgs emotion
+    (("furious", "angry", "rage", "cold", "contempt", "hostile", "snap"), "anger"),
+    (("bitter", "resent", "sarcas", "spite"), "bitterness"), (("disgust", "sneer"), "disgust"),
+    (("scared", "afraid", "fear", "panic", "terrified", "nervous", "anxious"), "fear"),
+    (("sad", "sorrow", "grief", "tearful", "hurt", "heartbroken", "crying"), "sadness"),
+    (("ashamed", "shame", "guilt", "embarrass"), "shame"), (("helpless", "desperate", "pleading", "beg"), "helplessness"),
+    (("shock", "surprise", "stunned", "gasp"), "surprise"), (("confus", "puzzled", "uncertain"), "confusion"),
+    (("determin", "resolute", "firm", "defiant", "fierce"), "determination"), (("proud", "smug", "arrogant"), "pride"),
+    (("tender", "loving", "affection", "gentle", "warm", "soft"), "affection"), (("relief", "relieved"), "relief"),
+    (("amused", "teasing", "playful", "laugh"), "amusement"), (("excited", "eager", "enthusias"), "enthusiasm"),
+    (("happy", "joy", "elated", "thrilled"), "elation"), (("longing", "wistful", "yearning"), "longing"),
+    (("calm", "content", "satisfied"), "contentment"), (("thoughtful", "pensive", "reflect"), "contemplation"),
+    (("awe", "amazed", "wonder"), "awe"), (("seductive", "flirt", "sultry"), "arousal"),
+]
+
+
+def higgs_tags(emotion: str) -> str:
+    e = (emotion or "").lower()
+    tags = ""
+    for words, tag in _HIGGS_WORDS:
+        if any(w in e for w in words):
+            tags = f"<|emotion:{tag}|>"
+            break
+    if any(w in e for w in ("whisper", "hushed")):
+        tags += "<|style:whispering|>"
+    elif any(w in e for w in ("shout", "scream", "yell")):
+        tags += "<|style:shouting|>"
+    return tags
+
+
+def clones(model: str) -> bool:
+    """Models that speak in a reference voice (sample + transcript) instead of a named speaker."""
+    return bool(re.search(r"higgs|base|clone|cosyvoice|index-?tts|fish|chatterbox", model, re.I))
+
+
 async def speech(text: str, voice: str, dest: Path, *, instructions: str = "", speed: float = 1.0,
-                 s: Optional[settings_store.Settings] = None) -> float:
-    """Speak `text` with the server's TTS model into a WAV at `dest`. Returns its length in seconds."""
+                 s: Optional[settings_store.Settings] = None, role: str = "tts", task_type: Optional[str] = None,
+                 ref: Optional[Path] = None, ref_text: Optional[str] = None, emotion: str = "") -> float:
+    """Speak `text` with the server's TTS model (or the voice-design role) into a WAV at `dest`; returns
+    seconds. `ref` + `ref_text`: clone that voice (Qwen3-TTS Base, Higgs TTS 3, …); Higgs gets the emotion
+    as inline tags."""
     import soundfile as sf
-    srv, model = llm.server_role("tts", s)
-    body = {"input": text, "model": model, "voice": voice, "response_format": "wav", "speed": speed,
-            "language": "English"}
-    if instructions:
+    srv, model = llm.server_role(role, s)
+    higgs = "higgs" in model.lower()
+    body = {"input": (higgs_tags(emotion) + text) if higgs else text, "model": model, "response_format": "wav",
+            "speed": speed, "language": "English"}
+    if voice and not ref:
+        body["voice"] = voice
+    if instructions and not higgs:
         body["instructions"] = instructions
+    if task_type:
+        body["task_type"] = task_type
+    if ref:
+        from .audio_engine import data_url
+        body["ref_audio"], body["ref_text"] = data_url(ref), ref_text or ""
+        if not higgs:
+            body["task_type"] = "Base"
     try:
         async with httpx.AsyncClient(timeout=SPEECH_TIMEOUT_S) as c:
             r = await c.post(f"{srv.url_for(model)}/audio/speech", json=body, headers=_headers(srv))

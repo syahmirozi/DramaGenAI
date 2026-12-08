@@ -110,6 +110,7 @@ function EpisodeEditor({ pid }: { pid: string }) {
     keyframes: shots.filter((s) => s.keyframe).length,
     clips: shots.filter((s) => s.clip && (s.clip_model ?? "wan5b") === project.video_mode).length,
     voices: shots.filter((s) => s.dialogue.every((l) => l.audio)).length,
+    sfx: shots.filter((s) => s.sfx).length,
   };
   const publishHref = project.series_id ? href(`publish/${project.series_id}`) : href(`publish/p/${project.id}`);
 

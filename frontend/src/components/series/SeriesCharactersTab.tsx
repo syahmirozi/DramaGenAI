@@ -24,6 +24,7 @@ export function SeriesCharactersTab({ series, busy, onSaved }: { series: SeriesD
         const sl = new Map((s.looks ?? []).map((lk) => [lk.id, lk]));
         return {
           ...c, portrait: s.portrait, portrait_seed: s.portrait_seed, sheet: s.sheet, sheet_seed: s.sheet_seed,
+          voice_sample: s.voice_sample, voice_text: s.voice_text,
           looks: (c.looks ?? []).map((lk) => { const x = sl.get(lk.id); return x ? { ...lk, sheet: x.sheet, sheet_seed: x.sheet_seed } : lk; }),
         };
       };
@@ -44,6 +45,10 @@ export function SeriesCharactersTab({ series, busy, onSaved }: { series: SeriesD
   const sheet = async (cid: string, lookId: string) => {
     if (dirty && !(await save())) return;
     try { await api.runSeries(series.id, "portraits", { looks: [[cid, lookId]] }); } catch (e) { toastError(e); }
+  };
+  const designVoice = async (cid: string) => {
+    if (dirty && !(await save())) return;  // the new voice_style goes into the design
+    try { await api.runSeries(series.id, "voices", { char_ids: [cid] }); } catch (e) { toastError(e); }
   };
   const missing = draft.filter((c) => !c.sheet?.face).map((c) => c.id);
 
@@ -75,6 +80,7 @@ export function SeriesCharactersTab({ series, busy, onSaved }: { series: SeriesD
           {draft.map((c, i) => (
             <CharacterCard key={c.id} c={c} urlOf={(rel) => seriesFileUrl(series.id, rel)} busy={busy} showPersonality
               onSheet={(lookId) => sheet(c.id, lookId)}
+              onVoice={() => designVoice(c.id)}
               onLooks={(looks) => {
                 const next = structuredClone(draft);
                 next[i].looks = looks;

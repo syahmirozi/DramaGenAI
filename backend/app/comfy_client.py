@@ -59,7 +59,7 @@ class Comfy:
             raise ComfyError(f"execution error: {detail}")
         files = []
         for out in entry.get("outputs", {}).values():
-            for key in ("images", "gifs", "videos"):
+            for key in ("images", "gifs", "videos", "audio"):
                 files += [f for f in out.get(key, []) if f.get("type") == "output"]
         return files
 

@@ -52,8 +52,12 @@ def vision_llm(s: Optional[settings_store.Settings] = None) -> LLM:
 
 
 async def free_local(s: Optional[settings_store.Settings] = None) -> None:
-    """Before ComfyUI work in local mode: unload the Ollama models (nothing to do in server/Claude mode)."""
+    """Before ComfyUI work: unload Qwen3-TTS from the audio engine (local + Claude mode) and the Ollama models
+    (local mode). Nothing runs on this PC in server mode."""
     s = s or settings_store.load()
+    if settings_store.on_pc(s.mode):
+        from . import audio_engine  # late: audio_engine -> runtime -> provision
+        await audio_engine.free()
     if s.mode == "local":
         await Ollama().unload()
         await Ollama(model=config.VISION_MODEL).unload()

@@ -1,5 +1,5 @@
 import { ReactNode } from "react";
-import { ChevronDown, Plus, RefreshCw, Shirt, Trash2, UserRound } from "lucide-react";
+import { AudioLines, ChevronDown, Plus, RefreshCw, Shirt, Trash2, UserRound } from "lucide-react";
 import { Character, Look, SheetView, VOICES } from "@/api";
 import { AspectRatio } from "@/components/ui/aspect-ratio";
 import { Badge } from "@/components/ui/badge";
@@ -11,7 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { ConfirmButton, Field } from "./shared";
 
-export type CharField = "appearance" | "wardrobe" | "personality" | "voice" | "body_tags" | "outfit_tags";
+export type CharField = "appearance" | "wardrobe" | "personality" | "voice" | "body_tags" | "outfit_tags" | "voice_style";
 type UrlFn = (rel?: string | null) => string | undefined;
 
 const VIEWS: { key: SheetView; label: string }[] = [
@@ -48,9 +48,10 @@ export function SheetStrip({ sheet, portrait, urlOf, name, small }:
 }
 
 /** Character with reference sheet, editable look/tags/voice and outfit/age variants (looks). */
-export function CharacterCard({ c, urlOf, busy, onChange, onSheet, onLooks, showPersonality, note }:
+export function CharacterCard({ c, urlOf, busy, onChange, onSheet, onLooks, onVoice, showPersonality, note }:
   { c: Character; urlOf: UrlFn; busy: boolean; onChange: (k: CharField, v: string) => void;
-    onSheet: (lookId: string) => void; onLooks?: (looks: Look[]) => void; showPersonality?: boolean; note?: ReactNode }) {
+    onSheet: (lookId: string) => void; onLooks?: (looks: Look[]) => void; onVoice?: () => void;
+    showPersonality?: boolean; note?: ReactNode }) {
   const voices = VOICES.includes(c.voice) ? VOICES : [c.voice, ...VOICES];
   const looks = c.looks ?? [];
   const setLook = (i: number, patch: Partial<Look>) => onLooks?.(looks.map((lk, j) => (j === i ? { ...lk, ...patch } : lk)));
@@ -95,7 +96,21 @@ export function CharacterCard({ c, urlOf, busy, onChange, onSheet, onLooks, show
       <Field label="Outfit tags">
         <Input value={c.outfit_tags ?? ""} placeholder="auto" onChange={(e) => onChange("outfit_tags", e.target.value)} />
       </Field>
-      <Field label="Voice">
+      <Field label="Voice" hint="How they sound. Qwen3-TTS designs a voice from this once; every line is cloned from that sample.">
+        <Textarea rows={2} value={c.voice_style ?? ""} placeholder="e.g. low, slow, husky baritone with a faint British accent"
+          onChange={(e) => onChange("voice_style", e.target.value)} />
+      </Field>
+      <div className="flex flex-wrap items-center gap-2">
+        {c.voice_sample
+          ? <audio controls preload="none" src={urlOf(c.voice_sample)} className="h-8 min-w-0 flex-1" />
+          : <span className="flex-1 text-xs text-muted-foreground">No designed voice yet (made with the first voices).</span>}
+        {onVoice && (
+          <Button size="xs" variant="outline" disabled={busy} onClick={onVoice}>
+            <AudioLines /> {c.voice_sample ? "New voice" : "Design voice"}
+          </Button>
+        )}
+      </div>
+      <Field label="Fallback voice (Kokoro)" hint="Used when Qwen3-TTS is off or not installed.">
         <Select value={c.voice} onValueChange={(v) => onChange("voice", v)}>
           <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
           <SelectContent>{voices.map((v) => <SelectItem key={v} value={v}>{v}</SelectItem>)}</SelectContent>

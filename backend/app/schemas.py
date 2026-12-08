@@ -27,6 +27,8 @@ class CharacterDraft(BaseModel):
     personality: str
     appearance: str = Field(description="visual description for an image model: face, hair, body, skin, distinctive features; no clothing")
     wardrobe: str = Field(description="default outfit, visual terms")
+    voice_style: str = Field("", description="how they sound, for a voice actor: pitch, pace, texture, accent, "
+                                             "e.g. 'low, slow, husky baritone with a faint British accent'")
 
 
 class OutlineDraft(BaseModel):
@@ -93,6 +95,10 @@ class Character(CharacterDraft):
     sheet: dict[str, str] = Field(default_factory=dict)   # default look: SheetView -> path
     sheet_seed: Optional[int] = None
     looks: list[Look] = Field(default_factory=list)
+    # voice sheet: a designed sample (Qwen3-TTS VoiceDesign) every line is cloned from
+    voice_sample: Optional[str] = None  # path relative to the project (or series) folder
+    voice_text: Optional[str] = None    # what the sample says (cloning needs the transcript)
+    voice_seed: Optional[int] = None
 
 
 class Location(BaseModel):
@@ -127,6 +133,7 @@ class Shot(BaseModel):
     clip_model: Optional[str] = None   # video_mode that rendered `clip`
     clip_offset_s: Optional[float] = None  # scene clips: where this shot starts inside `clip`
     clip_audio: bool = False           # the clip carries this shot's dialogue (model-spoken, lip-synced)
+    sfx: Optional[str] = None          # Foley for this shot's clip (sound.py), mixed under the dialogue
 
 
 class Scene(BaseModel):

@@ -147,7 +147,12 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     path.write_text(head + "\n".join(rows) + "\n", encoding="utf-8")
 
 
-def mix_audio(events, total: float, pdir: Path, music: Path | None, dest: Path) -> None:
+SFX_VOLUME = 0.5    # Foley sits under the dialogue (1.6) and over the score (0.12)
+
+
+def mix_audio(events, total: float, pdir: Path, music: Path | None, dest: Path,
+              sfx: list[tuple[float, float, Path]] | None = None) -> None:
+    """events: dialogue (start, end, rel, text); sfx: (start, length, file) per shot."""
     ffmpeg = find_tool("ffmpeg")
     args = [ffmpeg, "-y", "-v", "error", "-f", "lavfi", "-t", f"{total:.3f}", "-i", "anullsrc=r=48000:cl=stereo"]
     filters, labels = [], ["[0:a]"]
@@ -157,8 +162,14 @@ def mix_audio(events, total: float, pdir: Path, music: Path | None, dest: Path) 
         ms = int(start * 1000)
         filters.append(f"[{i}:a]aresample=48000,adelay={ms}|{ms},volume=1.6[v{i}]")
         labels.append(f"[v{i}]")
+    for j, (start, length, path) in enumerate(sfx or [], len(events) + 1):
+        args += ["-i", path]
+        ms = int(start * 1000)
+        filters.append(f"[{j}:a]aresample=48000,atrim=0:{length:.3f},afade=t=out:st={max(0, length - 0.3):.3f}:d=0.3,"
+                       f"adelay={ms}|{ms},volume={SFX_VOLUME}[s{j}]")
+        labels.append(f"[s{j}]")
     if music:
-        idx = len(events) + 1
+        idx = len(events) + len(sfx or []) + 1
         args += ["-stream_loop", "-1", "-i", music]
         filters.append(f"[{idx}:a]aresample=48000,volume=0.12,afade=t=out:st={max(0, total - 2):.2f}:d=2[m]")
         labels.append("[m]")
@@ -177,7 +188,7 @@ def _assemble_sync(project: Project, progress_sync) -> str:
     if not shots or not all(s.keyframe for s in shots):
         raise ValueError("every shot needs a keyframe before assembly")
 
-    segs, spoken, clip_sound, t = [], set(), [], 0.0
+    segs, spoken, clip_sound, sfx, t = [], set(), [], [], 0.0
     for i, shot in enumerate(shots):
         progress_sync(f"Rendering {shot.id} ({i + 1}/{len(shots)})", 0.8 * i / len(shots))
         seg = work / f"seg_{shot.id}.mp4"
@@ -191,6 +202,8 @@ def _assemble_sync(project: Project, progress_sync) -> str:
                     clip_sound.append((t, t + shot.duration_s, wav, ""))
         else:
             segment_from_image(pdir / shot.keyframe, shot.duration_s, seg, i)
+        if use_clip and shot.sfx and (pdir / shot.sfx).is_file() and shot.id not in spoken:
+            sfx.append((t, shot.duration_s, pdir / shot.sfx))
         segs.append(seg)
         t += shot.duration_s
 
@@ -203,7 +216,7 @@ def _assemble_sync(project: Project, progress_sync) -> str:
     total = sum(s.duration_s for s in shots)
     events = build_timeline(shots, frozenset(spoken))
     music = pdir / project.music if project.music and (pdir / project.music).exists() else None
-    mix_audio(events + clip_sound, total, pdir, music, work / "audio.m4a")
+    mix_audio(events + clip_sound, total, pdir, music, work / "audio.m4a", sfx=sfx)
     write_ass(events, work / "subs.ass")
 
     progress_sync("Burning subtitles", 0.9)

@@ -21,3 +21,7 @@ frontend/dist*/
 Thumbs.db
 dist-backend/
 build-backend/
+
+# audio engine venv, uv and voice models (installed by the startup check)
+engines/audio/
+engines/bin/

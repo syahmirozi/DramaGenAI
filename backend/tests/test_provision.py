@@ -1,0 +1,122 @@
+"""Startup check + install (provision.py): what each mode needs, presence checks, resumable downloads."""
+import httpx
+import pytest
+
+from app import config, provision, settings_store
+from app.models_manifest import GROUPS
+from app.settings_store import SettingsUpdate
+
+
+@pytest.fixture(autouse=True)
+def env(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings_store, "SETTINGS_PATH", tmp_path / "settings.json")
+    monkeypatch.setattr(config, "ENGINES_DIR", tmp_path / "engines")
+    comfy = tmp_path / "ComfyUI"
+    (comfy / "models").mkdir(parents=True)
+    (comfy / "custom_nodes").mkdir()
+    monkeypatch.delenv("COMFY_MODELS", raising=False)
+    s = settings_store.load()
+    settings_store.update(SettingsUpdate(local=s.local.model_copy(update={"comfy_dir": str(comfy)})))
+    provision.provisioner.status = provision.SetupStatus()
+
+
+def mock_http(monkeypatch, handler):
+    real = httpx.AsyncClient
+    monkeypatch.setattr(provision.httpx, "AsyncClient",
+                        lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
+
+
+def put(s, item, data=b"x"):
+    p = provision.comfy_models(s) / item[3] / item[4]
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes(data)
+
+
+def test_each_mode_needs_its_own_groups():
+    s = settings_store.update(SettingsUpdate(mode="server"))
+    assert provision.needed_groups(s) == []
+    s = settings_store.update(SettingsUpdate(mode="claude"))
+    need = provision.needed_groups(s)
+    assert need[:3] == ["nodes", "wan5b", "sdxl"] and "ollama" not in need
+    assert {"voices", "music", "foley"} <= set(need)
+    s = settings_store.update(SettingsUpdate(mode="local", local=s.local.model_copy(update={
+        "image_model": "qwen_edit", "video_sets": ["vace"], "voice_engine": "kokoro", "music": False, "foley": False})))
+    need = provision.needed_groups(s)
+    assert "qwenedit" in need and "sdxl" not in need and "vace" in need and "ollama" in need
+    assert "voices" not in need and "music" not in need
+
+
+def test_video_sets_default_to_the_ones_on_disk():
+    s = settings_store.update(SettingsUpdate(mode="claude"))
+    assert "vace" not in provision.needed_groups(s)
+    for item in GROUPS["vace"].items:
+        put(s, item)
+    assert "vace" in provision.needed_groups(s)
+
+
+async def test_missing_lists_items_not_on_disk(monkeypatch):
+    async def no_ollama():
+        return None
+    monkeypatch.setattr(provision, "ollama_tags", no_ollama)
+    s = settings_store.update(SettingsUpdate(mode="claude"))
+    first = GROUPS["wan5b"].items[0]
+    put(s, first)
+    todo = await provision.missing(s, ["wan5b"])
+    assert [i for _, i in todo] == list(GROUPS["wan5b"].items[1:])
+    info = {g.key: g for g in await provision.groups(s)}
+    assert not info["wan5b"].installed and info["wan5b"].needed and not info["ltx23"].needed
+
+
+async def test_download_resumes_a_partial_file(monkeypatch, tmp_path):
+    body = b"0123456789" * 100
+    seen = []
+
+    def handler(req):
+        rng = req.headers.get("range")
+        seen.append(rng)
+        start = int(rng.split("=")[1].rstrip("-")) if rng else 0
+        return httpx.Response(206 if rng else 200, content=body[start:])
+    mock_http(monkeypatch, handler)
+    dest = tmp_path / "m" / "model.safetensors"
+    dest.parent.mkdir()
+    (dest.parent / "model.safetensors.part").write_bytes(body[:400])
+    st = provision.ItemStatus(id="x", group="g", label="model", kind="hf")
+    await provision.download("https://hf/x", dest, st)
+    assert dest.read_bytes() == body and seen == ["bytes=400-"] and st.done_bytes == len(body)
+
+
+async def test_install_downloads_files_and_reports_failures(monkeypatch):
+    async def no_ollama():
+        return None
+    monkeypatch.setattr(provision, "ollama_tags", no_ollama)
+
+    def handler(req):
+        if "lightx2v_cfg_step_distill" in str(req.url):
+            return httpx.Response(404, text="gone")
+        return httpx.Response(200, content=b"weights")
+    mock_http(monkeypatch, handler)
+    monkeypatch.setattr(provision.asyncio, "sleep", _no_sleep)
+    s = settings_store.update(SettingsUpdate(mode="claude"))
+    st = await provision.provisioner.install(s, keys=["wan5b", "vace"])
+    by = {x.label: x for x in st.items}
+    assert by["wan2.2_ti2v_5B_fp16.safetensors"].state == "done"
+    assert st.state == "failed" and "404" in st.message
+    assert (provision.comfy_models(s) / "unet" / "Wan2.1_14B_VACE-Q4_K_S.gguf").read_bytes() == b"weights"
+    # nothing left to do for wan5b now
+    assert await provision.missing(s, ["wan5b"]) == []
+
+
+async def _no_sleep(*_a):
+    pass
+
+
+def test_engine_marker_tracks_the_package_list(tmp_path):
+    s = settings_store.load()
+    py = provision.audio_python()
+    py.parent.mkdir(parents=True)
+    py.write_text("")
+    assert not provision.present(("engine",), s)
+    provision._engine_marker().write_text(provision._packages_hash(), encoding="utf-8")
+    assert provision.present(("engine",), s)
+    provision._engine_marker().write_text("old", encoding="utf-8")
+    assert not provision.present(("engine",), s)

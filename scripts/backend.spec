@@ -21,7 +21,8 @@ a = Analysis(
     [str(root / "backend" / "run_desktop.py")],
     pathex=[str(root / "backend")],
     datas=[(str(root / "backend" / "app" / "prompts" / "*.md"), "app/prompts"),
-           (str(root / "frontend" / "dist"), "frontend")],
+           (str(root / "frontend" / "dist"), "frontend"),
+           (str(root / "engines" / "audio_server.py"), "engines")],  # runs in the audio engine's own venv
     binaries=[(str(ffdir / "ffmpeg.exe"), "bin"), (str(ffdir / "ffprobe.exe"), "bin")],
     hiddenimports=collect_submodules("app") + collect_submodules("uvicorn") + ["multipart", "soundfile"],
     excludes=["kokoro", "torch", "spacy", "misaki", "transformers", "tkinter", "matplotlib", "PIL"],

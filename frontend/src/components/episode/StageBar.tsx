@@ -1,4 +1,4 @@
-import { LucideIcon, Clapperboard, CircleCheck, Film, ImageIcon, Mic, Play, ScrollText, Users } from "lucide-react";
+import { LucideIcon, AudioLines, Clapperboard, CircleCheck, Film, ImageIcon, Mic, Play, ScrollText, Users } from "lucide-react";
 import { Project, Stage, Story } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -6,7 +6,7 @@ import { ConfirmButton } from "@/components/series/shared";
 import { cn } from "@/lib/utils";
 import { RunFn } from "./story";
 
-export interface Counts { shots: number; keyframes: number; clips: number; voices: number }
+export interface Counts { shots: number; keyframes: number; clips: number; voices: number; sfx?: number }
 
 interface StageDef { stage: Stage; label: string; icon: LucideIcon; done: boolean; disabled: boolean; count?: string }
 
@@ -21,7 +21,9 @@ export function StageBar({ project, story, counts, busy, run }:
     { stage: "keyframes", label: "Keyframes", icon: ImageIcon, count: `${counts.keyframes}/${n}`, done: all(counts.keyframes), disabled: !has || busy },
     { stage: "voices", label: "Voices", icon: Mic, count: `${counts.voices}/${n}`, done: all(counts.voices), disabled: !has || busy },
     ...(project.video_mode !== "kenburns"
-      ? [{ stage: "clips" as Stage, label: "Clips", icon: Film, count: `${counts.clips}/${n}`, done: all(counts.clips), disabled: !has || busy }]
+      ? [{ stage: "clips" as Stage, label: "Clips", icon: Film, count: `${counts.clips}/${n}`, done: all(counts.clips), disabled: !has || busy },
+         { stage: "sound" as Stage, label: "Sound", icon: AudioLines, count: `${counts.sfx ?? 0}/${counts.clips}`,
+           done: counts.clips > 0 && (counts.sfx ?? 0) >= counts.clips && !!project.music, disabled: !has || busy || counts.clips === 0 }]
       : []),
     { stage: "assemble", label: "Assemble", icon: Clapperboard, done: !!project.output, disabled: !has || busy || counts.keyframes < n },
   ];

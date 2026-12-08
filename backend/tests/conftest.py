@@ -22,3 +22,17 @@ class _NoTagLLM:
 def _no_real_tag_llm(monkeypatch):
     """Sheets ask the script LLM for tags; in tests that falls back to the descriptions."""
     monkeypatch.setattr(sheets, "tag_llm", lambda: _NoTagLLM())
+
+
+@pytest.fixture(autouse=True)
+def _no_real_installs(monkeypatch, request):
+    """The startup check would clone nodes and download models: tests never install anything
+    (test_provision.py exercises the installer against fakes)."""
+    if request.module.__name__.endswith("test_provision"):
+        return
+    from app import provision
+
+    async def no_install(self, s, kinds=None, keys=None):
+        return self.status
+    monkeypatch.setattr(provision.Provisioner, "install", no_install)
+    monkeypatch.setattr(provision.Provisioner, "start", lambda self, s, keys=None, after=None: None)

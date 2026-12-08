@@ -22,10 +22,14 @@ import httpx
 from pydantic import BaseModel, Field
 
 from . import claude_client, config, settings_store
+from .provision import SetupStatus, audio_models, audio_python, provisioner
 
 log = logging.getLogger(__name__)
 
-START_TIMEOUT_S = {"ollama": 60, "comfyui": 240}  # ComfyUI imports torch and custom nodes first
+START_TIMEOUT_S = {"ollama": 60, "comfyui": 240, "audio": 180}  # ComfyUI/audio import torch first
+AUDIO_URL = os.environ.get("AUDIO_URL", "http://127.0.0.1:8190")
+# engines each mode runs on this PC (server mode: none)
+MODE_ENGINES = {"local": ("ollama", "comfyui", "audio"), "claude": ("comfyui", "audio"), "server": ()}
 
 
 class EngineStatus(BaseModel):
@@ -43,10 +47,12 @@ class RuntimeStatus(BaseModel):
     servers: dict[str, bool] = Field(default_factory=dict)   # server id -> answers /models
     issues: list[str] = Field(default_factory=list)          # what blocks the chosen mode
     claude: Optional[dict] = None     # Claude mode: CLI {found, logged_in, method, version, error}
+    setup: SetupStatus = Field(default_factory=SetupStatus)   # startup check + installs
 
 
 def _engine_url(name: str) -> str:
-    return f"{config.OLLAMA_URL}/api/tags" if name == "ollama" else f"{config.COMFY_URL}/system_stats"
+    return {"ollama": f"{config.OLLAMA_URL}/api/tags", "comfyui": f"{config.COMFY_URL}/system_stats",
+            "audio": f"{AUDIO_URL}/health"}[name]
 
 
 async def _up(url: str, headers: Optional[dict] = None, timeout: float = 3) -> bool:
@@ -74,7 +80,7 @@ class Runtime:
     def __init__(self):
         self.started = False
         self.procs: dict[str, subprocess.Popen] = {}
-        self.engines: dict[str, EngineStatus] = {n: EngineStatus(name=n) for n in ("ollama", "comfyui")}
+        self.engines: dict[str, EngineStatus] = {n: EngineStatus(name=n) for n in ("ollama", "comfyui", "audio")}
         self.claude: Optional[dict] = None   # last CLI check (refreshed on start / check_claude)
         self._lock = asyncio.Lock()
 
@@ -86,6 +92,11 @@ class Runtime:
             exe = Path(s.local.ollama_exe)
             env.update(OLLAMA_HOST=config.OLLAMA_URL.split("://")[-1], OLLAMA_KEEP_ALIVE="5m")
             return [str(exe), "serve"], exe.parent, env
+        if name == "audio":  # Kokoro + Qwen3-TTS in their own venv (provision.py installs it)
+            port = AUDIO_URL.rsplit(":", 1)[-1]
+            server = config.BUNDLE_DIR / "engines" / "audio_server.py"
+            return ([str(audio_python()), str(server), "--port", port, "--models", str(audio_models())],
+                    audio_models().parent, env)
         host, port = config.COMFY_URL.split("://")[-1].rsplit(":", 1)
         return ([s.local.comfy_python, "main.py", "--listen", host, "--port", port],
                 Path(s.local.comfy_dir), env)
@@ -99,6 +110,9 @@ class Runtime:
             st.state, st.pid, st.error = "external", None, None
             return
         cmd, cwd, env = self._command(name, s)
+        if name == "audio" and not Path(cmd[0]).is_file():
+            st.state, st.error = "stopped", None  # not installed (yet): Kokoro runs in-process meanwhile
+            return
         if not Path(cmd[0]).is_file() or not cwd.is_dir():
             st.state, st.error = "failed", f"not found: {cmd[0]} (set the path in Settings → This PC)"
             return
@@ -143,15 +157,36 @@ class Runtime:
         async with self._lock:
             upd = settings_store.SettingsUpdate(mode=mode, ask_on_start=ask_on_start)
             s = settings_store.update(upd)
-            if mode == "local":
-                await asyncio.gather(*(self._start_engine(n, s) for n in self.engines))
-            elif mode == "claude":  # Claude writes; ComfyUI renders. Ollama would only hold RAM
-                self.stop_engines({"ollama"})
-                await asyncio.gather(self._start_engine("comfyui", s), self.check_claude(s))
-            else:
-                self.stop_engines()  # nothing idles on this PC in server mode
+            want = MODE_ENGINES[mode]
+            self.stop_engines(set(self.engines) - set(want))  # e.g. Claude mode: Ollama would only hold RAM
+            if want:
+                # new ComfyUI nodes are installed before ComfyUI starts (pip can't replace loaded files)
+                await provisioner.install(s, kinds={"node"})
+                await asyncio.gather(*(self._start_engine(n, s) for n in want if n != "audio"),
+                                     *([self.check_claude(s)] if mode == "claude" else []))
+                provisioner.start(s, after=lambda: self._start_engine("audio", settings_store.load()))
             self.started = True
             return await self.status(s)
+
+    async def install(self, keys: Optional[list[str]] = None) -> SetupStatus:
+        """Settings → Install: missing items of these groups (default: what the mode needs), in the
+        background. New ComfyUI nodes need ComfyUI restarted (only when the app started it)."""
+        s = settings_store.load()
+        from .provision import missing
+        todo = await missing(s, keys)
+        nodes = any(i[0] == "node" for _, i in todo)
+
+        async def after():
+            s2 = settings_store.load()
+            if nodes and "comfyui" in self.procs:
+                self.stop_engines({"comfyui"})
+                await self._start_engine("comfyui", s2)
+            if self.started and "audio" in MODE_ENGINES[s2.mode]:
+                await self._start_engine("audio", s2)
+        if nodes and "comfyui" in self.procs:  # pip can't replace files ComfyUI has loaded
+            self.stop_engines({"comfyui"})
+        provisioner.start(s, keys=keys, after=after)
+        return provisioner.status
 
     async def status(self, s: Optional[settings_store.Settings] = None) -> RuntimeStatus:
         s = s or settings_store.load()
@@ -171,14 +206,14 @@ class Runtime:
             used = {ref.server for ref in s.roles.values()} | {x.id for x in s.servers if x.video_models}
             issues += [f"{x.label} doesn't answer" for x in s.servers if x.id in used and not servers.get(x.id)]
         elif self.started:
-            used = {"comfyui"} if s.mode == "claude" else set(self.engines)
+            used = set(MODE_ENGINES[s.mode])
             issues = [f"{e.name}: {e.error}" for e in self.engines.values()
                       if e.name in used and e.state == "failed" and e.error]
             if s.mode == "claude" and self.claude and self.claude.get("error"):
                 issues.append(f"Claude Code: {self.claude['error']}")
         return RuntimeStatus(mode=s.mode, started=self.started, ask_on_start=s.ask_on_start,
                              engines=list(self.engines.values()), servers=servers, issues=issues,
-                             claude=self.claude if s.mode == "claude" else None)
+                             claude=self.claude if s.mode == "claude" else None, setup=provisioner.status)
 
     def require_started(self) -> None:
         """Jobs need a chosen mode (the desktop app asks at startup)."""

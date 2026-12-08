@@ -94,6 +94,28 @@ async def runtime_start(data: RuntimeStart):
         raise HTTPException(400, str(exc))
 
 
+@app.get("/api/setup")
+async def setup_status():
+    """The startup check: install progress and every model group (installed / needed by this mode)."""
+    from . import provision
+    return {"status": provision.provisioner.status, "groups": await provision.groups(settings_store.load())}
+
+
+class InstallRequest(BaseModel):
+    groups: Optional[list[str]] = None   # None = everything the current mode needs
+
+
+@app.post("/api/setup/install")
+async def setup_install(data: Optional[InstallRequest] = None):
+    from .models_manifest import GROUPS
+    keys = (data.groups if data else None) or None
+    if keys and (bad := [k for k in keys if k not in GROUPS]):
+        raise HTTPException(400, f"unknown model group(s): {', '.join(bad)}")
+    if jobs.active():
+        raise HTTPException(409, "wait for the running job first")
+    return await runtime.install(keys)
+
+
 @app.post("/api/runtime/shutdown")
 def runtime_shutdown():
     """Desktop window closing: stop the engines this app started."""

@@ -224,7 +224,7 @@ async def test_runtime_local_mode_uses_running_engines_and_reports_missing(monke
     assert states["ollama"].state == "external" and states["comfyui"].state == "failed"
     assert "python.exe" in states["comfyui"].error and st.issues and not settings_store.load().ask_on_start
     rt.stop_engines()  # never touches the external Ollama
-    assert {e.name: e.state for e in rt.engines.values()} == {"ollama": "external", "comfyui": "stopped"}
+    assert {e.name: e.state for e in rt.engines.values()} == {"ollama": "external", "comfyui": "stopped", "audio": "stopped"}
 
 
 def test_runtime_routes(monkeypatch):

@@ -35,6 +35,9 @@ export interface Character {
   body_tags?: string; outfit_tags?: string;
   sheet?: Partial<Record<SheetView, string>>; sheet_seed?: number | null;
   looks?: Look[];
+  voice_style?: string;                 // how they sound (the voice design prompt)
+  voice_sample?: string | null;         // designed sample every line is cloned from
+  voice_text?: string | null;
 }
 export type SheetView = "face" | "front" | "back" | "sheet";
 /** Outfit/age variant of a character with its own reference sheet ("default" = the character's own wardrobe). */
@@ -51,7 +54,7 @@ export interface Shot {
   id: string; shot_type: string; characters: string[]; visual: string; motion: string;
   dialogue: Line[]; duration_s: number; keyframe?: string | null; keyframe_seed?: number | null;
   qc_score?: number | null; qc_notes?: string | null; clip?: string | null; clip_seed?: number | null; clip_model?: string | null;
-  clip_offset_s?: number | null; clip_audio?: boolean;   // scene clips: window start, model-spoken dialogue
+  clip_offset_s?: number | null; clip_audio?: boolean; sfx?: string | null;   // scene clips: window start, model-spoken dialogue
 }
 export interface Scene {
   id: string; location: string; time_of_day: string; mood: string; shots: Shot[];
@@ -95,7 +98,7 @@ export interface SeriesDetail extends Series { episodes: EpisodeSummary[] }
 export type SeriesUpdate = Partial<Pick<Series,
   "title" | "logline" | "synopsis" | "genre" | "style" | "episode_count" | "episode_seconds" | "video_mode" |
   "characters" | "storyline" | "cover" | "cover_prompt" | "locations">>;
-export type SeriesStage = "outline" | "portraits" | "cover" | "extend" | "locations" | "tags";
+export type SeriesStage = "outline" | "portraits" | "cover" | "extend" | "locations" | "tags" | "voices";
 export interface SeriesRunRequest {
   char_ids?: string[];        // portraits: only these characters (default look)
   looks?: [string, string][]; // portraits: (character id, look id) sheets instead
@@ -113,7 +116,7 @@ export interface Job {
   id: string; project_id: string; kind: string; status: JobStatus;
   message: string; progress: number; error?: string | null; created_at: string;
 }
-export type Stage = "script" | "portraits" | "keyframes" | "voices" | "clips" | "assemble" | "all";
+export type Stage = "script" | "portraits" | "keyframes" | "voices" | "voice_design" | "clips" | "sound" | "assemble" | "all";
 
 // ---------- settings ----------
 
@@ -151,17 +154,29 @@ export interface ClaudeCode { exe?: string | null; model: string; vision_model: 
 export interface ClaudeStatus { found: boolean; logged_in: boolean; method?: string | null; version?: string | null; error?: string | null }
 /** POST /api/settings/claude/test: CLI status + per model null (answered) or the error. */
 export interface ClaudeTest extends ClaudeStatus { models: Record<string, string | null> }
-export type Role = "script" | "vision" | "image" | "tts";
+export type Role = "script" | "vision" | "image" | "tts" | "voice";
 export const ROLES: { key: Role; label: string; hint: string }[] = [
   { key: "script", label: "Scripts + tags", hint: "chat model" },
   { key: "vision", label: "Keyframe check", hint: "vision chat model (e.g. Qwen2.5-VL)" },
   { key: "image", label: "Images", hint: "image model with reference editing (e.g. Qwen-Image-Edit, FLUX.2)" },
-  { key: "tts", label: "Voices", hint: "text-to-speech model (e.g. Qwen3-TTS)" },
+  { key: "tts", label: "Voices", hint: "TTS; a cloning model (Higgs TTS 3, Qwen3-TTS Base) speaks in each character's designed voice" },
+  { key: "voice", label: "Voice design (optional)", hint: "Qwen3-TTS VoiceDesign: makes each character's voice sample once" },
 ];
 export interface RoleRef { server: string; model: string }
 export interface Voices { female: string[]; male: string[]; narrator?: string | null }
-/** image_model: SDXL + IPAdapter, or Qwen-Image-Edit-2511 with the sheets as "Picture n" references. */
-export interface LocalEngines { ollama_exe: string; comfy_dir: string; comfy_python: string; image_model: "sdxl" | "qwen_edit" }
+/** image_model: SDXL + IPAdapter, or Qwen-Image-Edit-2511 with the sheets as "Picture n" references.
+ *  video_sets: extra local video models kept installed (null = the ones on disk). */
+export interface LocalEngines {
+  ollama_exe: string; comfy_dir: string; comfy_python: string; image_model: "sdxl" | "qwen_edit";
+  video_sets?: string[] | null; voice_engine: "qwen3" | "kokoro"; music: boolean; foley: boolean;
+}
+/** Startup check + installs (GET /api/setup, RuntimeStatus.setup). */
+export interface SetupItem {
+  id: string; group: string; label: string; kind: string; state: "pending" | "running" | "done" | "failed" | "skipped";
+  done_bytes: number; total_bytes: number; error?: string | null;
+}
+export interface SetupStatus { state: "idle" | "installing" | "done" | "failed"; message: string; items: SetupItem[] }
+export interface ModelGroup { key: string; label: string; kind: "model" | "video" | "engine"; gb: number; hint: string; installed: boolean; needed: boolean; missing: string[] }
 
 export interface Settings {
   mode: Mode; ask_on_start: boolean; lan_access: boolean;
@@ -188,6 +203,7 @@ export interface RuntimeStatus {
   mode: Mode; started: boolean; ask_on_start: boolean; engines: EngineStatus[];
   servers: Record<string, boolean>; issues: string[];
   claude?: ClaudeStatus | null;        // Claude mode only
+  setup?: SetupStatus;                 // installs started after the mode was chosen
 }
 /** GET /api/home: the data folder (settings, logs, projects, engines); a new one applies on restart. */
 export interface HomeInfo {
@@ -308,6 +324,8 @@ export const api = {
   settings_put: (data: SettingsUpdate) => req<Settings>("PUT", "/api/settings", data),
   videoModels: () => req<VideoModeInfo[]>("GET", "/api/video-models"),
   testServer: (id: string) => req<ServerTest>("POST", `/api/settings/servers/${encodeURIComponent(id)}/test`),
+  setup: () => req<{ status: SetupStatus; groups: ModelGroup[] }>("GET", "/api/setup"),
+  install: (groups?: string[]) => req<SetupStatus>("POST", "/api/setup/install", { groups: groups ?? null }),
   home: () => req<HomeInfo>("GET", "/api/home"),
   setHome: (path: string) => req<HomeInfo>("PUT", "/api/home", { path }),
   testClaude: () => req<ClaudeTest>("POST", "/api/settings/claude/test"),

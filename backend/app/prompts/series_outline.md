@@ -11,6 +11,7 @@ Requirements:
 - `synopsis`: the whole season arc in 5-8 sentences: the inciting incident, how the conflict escalates, the midpoint twist, the darkest moment and how the season ends (on a final cliffhanger that could open a second season).
 - 2 to 6 characters, ids c1, c2, c3 ... in order of importance (c1 = lead). Every person the premise mentions must be a character. These are the recurring cast; they keep the same look in every episode.
 - `appearance` is a visual prompt for an image model: ethnicity, age look, face, hair colour and style, body type, distinctive features. No clothing there.
+- `voice_style` describes how the character sounds for a voice actor: pitch, pace, texture, accent (e.g. "bright, quick, slightly husky young voice"). Make every character's voice clearly different.
 - `wardrobe` is the default outfit in visual terms (colours, garments).
 - Make the characters visually distinct from each other (hair, colouring, outfit colours).
 - `storyline`: exactly {count} entries, numbered {first} to {last}, in order.{chunk_note}

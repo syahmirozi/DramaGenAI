@@ -8,6 +8,7 @@ import { errText } from "@/components/series/shared";
 import { ClaudeCard } from "@/components/settings/ClaudeCard";
 import { DataFolderField } from "@/components/settings/DataFolderField";
 import { InferenceServersCard } from "@/components/settings/InferenceServersCard";
+import { SetupProgress } from "@/components/settings/ModelsCard";
 import { RolesCard } from "@/components/settings/RolesCard";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -29,14 +30,32 @@ export default function StartupPage({ initial, onStarted }: { initial: RuntimeSt
   useEffect(() => { api.settings_get().then(setS).catch((e) => setErr(errText(e))); }, []);
   const saved = (n: Settings) => { setS(n); api.runtime().then(setRt).catch(() => {}); };
 
+  const [installing, setInstalling] = useState(false);
   const start = async () => {
     setBusy(true); setErr(null);
     try {
       const r = await api.runtimeStart(mode, ask);
       setRt(r);
-      if (r.issues.length) setErr(r.issues.join(" · ")); else onStarted(r);
+      if (r.setup?.state === "installing") setInstalling(true);  // missing models: wait here, show progress
+      else if (r.issues.length) setErr(r.issues.join(" · ")); else onStarted(r);
     } catch (e) { setErr(errText(e)); } finally { setBusy(false); }
   };
+  useEffect(() => {  // follow the startup installs, then go on
+    if (!installing) return;
+    const t = setInterval(async () => {
+      try {
+        const r = await api.runtime();
+        setRt(r);
+        if (r.setup?.state !== "installing") {
+          setInstalling(false);
+          if (r.setup?.state === "failed") setErr(r.setup.message);
+          else if (r.issues.length) setErr(r.issues.join(" · "));
+          else onStarted(r);
+        }
+      } catch { /* the backend restarts engines now and then: keep polling */ }
+    }, 2000);
+    return () => clearInterval(t);
+  }, [installing, onStarted]);
   const blocking = mode !== "local" && rt.mode === mode ? rt.issues : [];
   const startLabel = { local: "Starting Ollama and ComfyUI…", claude: "Starting ComfyUI, checking Claude Code…", server: "Checking servers…" }[mode];
   const target = { local: "this PC", claude: "Claude + this PC", server: "the server" }[mode];
@@ -91,7 +110,22 @@ export default function StartupPage({ initial, onStarted }: { initial: RuntimeSt
         <Alert variant="destructive"><TriangleAlert /><AlertDescription>{err ?? blocking.join(" · ")}</AlertDescription></Alert>
       )}
 
-      <Button size="lg" onClick={start} disabled={busy}>
+      {installing && rt.setup && (
+        <Card className="gap-3 py-4">
+          <CardHeader className="px-4">
+            <CardTitle className="text-base">Installing what this mode needs</CardTitle>
+            <CardDescription>{rt.setup.message || "Checking models…"} Large models can take a while on a slow connection.</CardDescription>
+          </CardHeader>
+          <CardContent className="grid gap-3 px-4">
+            <SetupProgress st={rt.setup} />
+            <Button variant="outline" className="w-fit" onClick={() => { setInstalling(false); onStarted(rt); }}>
+              Continue while it installs
+            </Button>
+          </CardContent>
+        </Card>
+      )}
+
+      <Button size="lg" onClick={start} disabled={busy || installing}>
         {busy ? <LoaderCircle className="animate-spin" /> : <Play />}
         {busy ? startLabel : `Start on ${target}`}
       </Button>
