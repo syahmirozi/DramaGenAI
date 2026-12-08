@@ -38,11 +38,22 @@ class InferenceServer(BaseModel):
     id: str = Field(pattern=r"^[a-z0-9_]{1,24}$")
     label: str
     base_url: str                                    # OpenAI-compatible root, e.g. http://192.168.0.201:8000/v1
+    # more roots on the same machine (vLLM serves one model per port, e.g. :8001 Higgs TTS, :8002 Qwen3-TTS)
+    extra_urls: list[str] = Field(default_factory=list)
+    model_urls: dict[str, str] = Field(default_factory=dict)  # model -> the URL that serves it (last test)
     api_key: Optional[str] = None                    # LAN servers usually have none
     models: list[str] = Field(default_factory=list)          # from the last connection test
     chat_models: list[str] = Field(default_factory=list)     # the ones that answered a chat request
     video_models: list[str] = Field(default_factory=list)    # enabled as video modes (cloud_video.server_models)
     voices: list[str] = Field(default_factory=list)          # TTS voices the server lists (/audio/voices)
+
+    @property
+    def urls(self) -> list[str]:
+        return [self.base_url, *[u for u in self.extra_urls if u != self.base_url]]
+
+    def url_for(self, model: str) -> str:
+        """The root that serves `model` (found by the last test), else the main URL."""
+        return (self.model_urls.get(model) or self.base_url).rstrip("/")
 
 
 class RoleRef(BaseModel):
@@ -141,6 +152,8 @@ class ServerPublic(BaseModel):
     id: str
     label: str
     base_url: str
+    extra_urls: list[str] = Field(default_factory=list)
+    model_urls: dict[str, str] = Field(default_factory=dict)
     key_set: bool
     key_hint: Optional[str]
     models: list[str]
@@ -169,6 +182,7 @@ class ServerUpdate(BaseModel):
     id: Optional[str] = None               # None = new server (id made from the label)
     label: str
     base_url: str
+    extra_urls: Optional[list[str]] = None # None keeps the saved ones
     api_key: Optional[str] = None          # None keeps the saved key, "" clears
     models: Optional[list[str]] = None     # None keeps what the last test found
     chat_models: Optional[list[str]] = None
@@ -234,7 +248,13 @@ def _merge_servers(old: list[InferenceServer], new: list[ServerUpdate]) -> list[
             v = getattr(u, field)
             return v if v is not None else (getattr(prev, field) if prev else [])
 
-        out.append(InferenceServer(id=sid, label=u.label.strip() or sid, base_url=normalize_url(u.base_url),
+        extra = prev.extra_urls if (prev and u.extra_urls is None) else (u.extra_urls or [])
+        extra = list(dict.fromkeys(normalize_url(x) for x in extra if x.strip()))
+        base = normalize_url(u.base_url)
+        urls = {base, *extra}
+        model_urls = {m: url for m, url in (prev.model_urls if prev else {}).items() if url in urls}
+        out.append(InferenceServer(id=sid, label=u.label.strip() or sid, base_url=base,
+                                   extra_urls=[x for x in extra if x != base], model_urls=model_urls,
                                    api_key=key, models=keep("models"), chat_models=keep("chat_models"),
                                    video_models=keep("video_models"), voices=keep("voices")))
     if len({x.id for x in out}) != len(out):
@@ -321,7 +341,8 @@ def public(s: Settings) -> SettingsPublic:
         mode=s.mode, ask_on_start=s.ask_on_start, lan_access=s.lan_access, workspace=s.workspace,
         workspace_active=str(config.PROJECTS_DIR), roles=s.roles, voices=s.voices,
         local=s.local, claude=s.claude,
-        servers=[ServerPublic(id=x.id, label=x.label, base_url=x.base_url, key_set=bool(x.api_key),
+        servers=[ServerPublic(id=x.id, label=x.label, base_url=x.base_url, extra_urls=x.extra_urls,
+                              model_urls=x.model_urls, key_set=bool(x.api_key),
                               key_hint=f"…{x.api_key[-4:]}" if x.api_key else None, models=x.models,
                               chat_models=x.chat_models, video_models=x.video_models, voices=x.voices)
                  for x in s.servers],

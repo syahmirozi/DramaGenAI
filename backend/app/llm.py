@@ -21,7 +21,7 @@ class NotConfigured(ValueError):
 
 
 def server_chat(srv: settings_store.InferenceServer, model: str) -> OpenAIChat:
-    return OpenAIChat(srv.api_key, model, srv.base_url, timeout=SERVER_TIMEOUT_S, name=srv.label)
+    return OpenAIChat(srv.api_key, model, srv.url_for(model), timeout=SERVER_TIMEOUT_S, name=srv.label)
 
 
 def server_role(role: settings_store.Role, s: Optional[settings_store.Settings] = None):

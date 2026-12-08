@@ -336,7 +336,7 @@ async def _run_server(c: httpx.AsyncClient, m: CloudVideoModel, data: dict,
                       srv: settings_store.InferenceServer, on_tick: Tick) -> tuple[str, dict]:
     """vLLM-Omni async video job: POST /videos, poll /videos/{id}, return (content URL, headers)."""
     h = {"Authorization": f"Bearer {srv.api_key}"} if srv.api_key else {}
-    base, who = srv.base_url.rstrip("/"), f"{m.label} on {srv.label}"
+    base, who = srv.url_for(m.endpoint), f"{m.label} on {srv.label}"
     form, files = server_form(m, data)
     try:
         r = await c.post(f"{base}/videos", data=form, files=files or None, headers=h)

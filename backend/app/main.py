@@ -143,15 +143,25 @@ async def test_server(server_id: str):
     srv = s.server(server_id)
     if not srv:
         raise HTTPException(404, "no such server")
-    try:
-        found = await OpenAIChat(srv.api_key, "", srv.base_url, name=srv.label).probe()
-    except Exception as exc:
-        raise HTTPException(400, str(exc))
+    found, model_urls, errors = [], {}, []
+    for url in srv.urls:  # one model per vLLM port: every URL is probed, each model remembers its URL
+        try:
+            got = await OpenAIChat(srv.api_key, "", url, name=srv.label).probe()
+        except Exception as exc:
+            errors.append(str(exc))
+            continue
+        for m in got:
+            if m["id"] not in model_urls:
+                model_urls[m["id"]] = url
+                found.append({**m, "url": url})
+    if errors and not found:
+        raise HTTPException(400, " · ".join(errors))
     ids = [m["id"] for m in found]
     srv.models, srv.chat_models = ids, [m["id"] for m in found if m["chat"]]
+    srv.model_urls = model_urls
     srv.voices = await server_media.list_voices(srv)
     settings_store.save(s)
-    return {"ok": True, "models": found, "voices": srv.voices, "settings": settings_store.public(s)}
+    return {"ok": True, "models": found, "voices": srv.voices, "errors": errors, "settings": settings_store.public(s)}
 
 
 @app.get("/api/video-models", response_model=list[motion.VideoModeInfo])

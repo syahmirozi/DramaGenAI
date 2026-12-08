@@ -131,13 +131,15 @@ export interface CloudVideoModel {
 /** The user's own OpenAI-compatible server (vLLM, vLLM-Omni …); the key is never returned. */
 export interface InferenceServer {
   id: string; label: string; base_url: string; key_set: boolean; key_hint?: string | null;
+  extra_urls: string[];    // more roots on the same machine (vLLM serves one model per port)
+  model_urls: Record<string, string>;  // model -> the URL that serves it (last test)
   models: string[];        // from the last connection test
   chat_models: string[];   // answered a chat request: scripts / keyframe check
   video_models: string[];  // enabled as video modes
   voices: string[];        // TTS speakers the server lists
 }
 export interface ServerUpdate {
-  id?: string; label: string; base_url: string; api_key?: string;
+  id?: string; label: string; base_url: string; extra_urls?: string[]; api_key?: string;
   models?: string[]; chat_models?: string[]; video_models?: string[]; voices?: string[];
 }
 /** Where every model runs, chosen at startup: this PC (Ollama + ComfyUI + Kokoro), Claude + this PC
@@ -187,7 +189,7 @@ export interface RuntimeStatus {
   servers: Record<string, boolean>; issues: string[];
   claude?: ClaudeStatus | null;        // Claude mode only
 }
-export interface ServerTest { ok: boolean; models: { id: string; chat: boolean }[]; voices: string[]; settings: Settings }
+export interface ServerTest { ok: boolean; models: { id: string; chat: boolean; url: string }[]; voices: string[]; errors?: string[]; settings: Settings }
 
 // ---------- analytics ----------
 

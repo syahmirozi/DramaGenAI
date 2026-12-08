@@ -79,7 +79,7 @@ async def image(prompt: str, dest: Path, *, refs: Optional[list[Path]] = None, s
     if s.mode != "server":
         return await _local_image(prompt, dest, [Path(p) for p in refs], size, seed, negative)
     srv, model = llm.server_role("image", s)
-    base, who = srv.base_url.rstrip("/"), f"{srv.label} ({model})"
+    base, who = srv.url_for(model), f"{srv.label} ({model})"
     try:
         async with httpx.AsyncClient(timeout=IMAGE_TIMEOUT_S) as c:
             if refs:
@@ -138,7 +138,7 @@ async def speech(text: str, voice: str, dest: Path, *, instructions: str = "", s
         body["instructions"] = instructions
     try:
         async with httpx.AsyncClient(timeout=SPEECH_TIMEOUT_S) as c:
-            r = await c.post(f"{srv.base_url.rstrip('/')}/audio/speech", json=body, headers=_headers(srv))
+            r = await c.post(f"{srv.url_for(model)}/audio/speech", json=body, headers=_headers(srv))
     except httpx.HTTPError as exc:
         raise ServerMediaError(f"{srv.label} unreachable: {type(exc).__name__} {exc}") from exc
     if r.status_code != 200:
@@ -150,10 +150,18 @@ async def speech(text: str, voice: str, dest: Path, *, instructions: str = "", s
 
 
 async def list_voices(srv: settings_store.InferenceServer) -> list[str]:
-    """Speaker names from /audio/voices ([] when the server has no TTS model)."""
+    """Speaker names from /audio/voices on every URL of the server, without repeats."""
+    out: list[str] = []
+    for url in srv.urls:
+        out += [v for v in await _voices_at(srv, url.rstrip("/")) if v not in out]
+    return out
+
+
+async def _voices_at(srv: settings_store.InferenceServer, base: str) -> list[str]:
+    """Speaker names from <base>/audio/voices ([] when that root has no TTS model)."""
     try:
         async with httpx.AsyncClient(timeout=20) as c:
-            r = await c.get(f"{srv.base_url.rstrip('/')}/audio/voices", headers=_headers(srv))
+            r = await c.get(f"{base}/audio/voices", headers=_headers(srv))
         if r.status_code != 200:
             return []
         d = r.json()

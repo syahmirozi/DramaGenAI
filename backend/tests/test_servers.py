@@ -157,10 +157,44 @@ def test_server_test_endpoint_finds_chat_models_and_voices(monkeypatch):
     with TestClient(app) as c:
         r = c.post("/api/settings/servers/spark/test")
         assert r.status_code == 200, r.text
-        assert r.json()["models"] == [{"id": H3, "chat": False}, {"id": "Qwen/Qwen3-32B", "chat": True}]
+        assert r.json()["models"] == [{"id": H3, "chat": False, "url": "http://h:1/v1"},
+                                      {"id": "Qwen/Qwen3-32B", "chat": True, "url": "http://h:1/v1"}]
         srv = settings_store.load().servers[0]
         assert srv.chat_models == ["Qwen/Qwen3-32B"] and srv.voices == ["vivian", "ryan"]
         assert c.post("/api/settings/servers/nope/test").status_code == 404
+
+
+def test_one_server_with_several_urls_routes_each_model_to_its_port(monkeypatch):
+    """vLLM serves one model per port: a Spark can be one entry with several URLs."""
+    seen = []
+
+    def handler(req):
+        port = req.url.port
+        seen.append((port, req.url.path))
+        if req.url.path.endswith("/models"):
+            ids = {8000: [H3], 8001: ["bosonai/higgs-tts-3-4b"], 8002: ["Qwen/Qwen3-32B"]}[port]
+            return httpx.Response(200, json={"data": [{"id": i} for i in ids]})
+        if req.url.path.endswith("/audio/voices"):
+            return httpx.Response(200, json={"voices": ["en_woman"]} if port == 8001 else {})
+        body = json.loads(req.content)
+        if body["model"] != "Qwen/Qwen3-32B":
+            return httpx.Response(404, json={"error": {"message": "not a chat model"}})
+        return httpx.Response(200, json={"choices": [{"message": {"content": "H"}, "finish_reason": "stop"}]})
+    mock_http(monkeypatch, openai_client, handler)
+    settings_store.update(SettingsUpdate(mode="server", servers=[ServerUpdate(
+        label="Spark", base_url="h:8000", extra_urls=["h:8001", " h:8002/v1 ", "h:8001"])]))
+    srv = settings_store.load().servers[0]
+    assert srv.extra_urls == ["http://h:8001/v1", "http://h:8002/v1"] and len(srv.urls) == 3
+    from app.main import app
+    with TestClient(app) as c:
+        assert c.post("/api/settings/servers/spark/test").status_code == 200
+    srv = settings_store.load().servers[0]
+    assert srv.url_for("Qwen/Qwen3-32B") == "http://h:8002/v1" and srv.voices == ["en_woman"]
+    assert srv.url_for("bosonai/higgs-tts-3-4b") == "http://h:8001/v1" and srv.url_for("other") == "http://h:8000/v1"
+    assert llm.server_chat(srv, "Qwen/Qwen3-32B").base_url == "http://h:8002/v1"
+    # saving the server again without extra_urls keeps them (and the model routes)
+    settings_store.update(SettingsUpdate(servers=[ServerUpdate(id="spark", label="Spark", base_url="h:8000")]))
+    assert settings_store.load().servers[0].url_for("Qwen/Qwen3-32B") == "http://h:8002/v1"
 
 
 # ---------- runtime: startup choice + local engines ----------

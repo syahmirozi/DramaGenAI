@@ -158,10 +158,13 @@ class Runtime:
         for name, p in self.procs.items():  # notice crashed children
             if p.poll() is not None and self.engines[name].state == "running":
                 self.engines[name].state, self.engines[name].error = "failed", f"exited ({p.returncode})"
-        checks = await asyncio.gather(*(_up(f"{x.base_url}/models",
+        pairs = [(x, url) for x in s.servers for url in x.urls]  # a server is up when every URL answers
+        checks = await asyncio.gather(*(_up(f"{url.rstrip('/')}/models",
                                             {"Authorization": f"Bearer {x.api_key}"} if x.api_key else None)
-                                        for x in s.servers))
-        servers = {x.id: ok for x, ok in zip(s.servers, checks)}
+                                        for x, url in pairs))
+        servers = {x.id: True for x in s.servers}
+        for (x, _), ok in zip(pairs, checks):
+            servers[x.id] = servers[x.id] and ok
         issues: list[str] = []
         if s.mode == "server":
             issues = settings_store.server_issues(s)
