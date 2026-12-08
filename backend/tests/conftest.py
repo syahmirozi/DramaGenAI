@@ -36,3 +36,13 @@ def _no_real_installs(monkeypatch, request):
         return self.status
     monkeypatch.setattr(provision.Provisioner, "install", no_install)
     monkeypatch.setattr(provision.Provisioner, "start", lambda self, s, keys=None, after=None, pending=False: None)
+
+
+@pytest.fixture(autouse=True)
+def _no_real_audio_engine(monkeypatch, request):
+    """This PC has a real audio engine venv: runtime tests must not launch it."""
+    if request.module.__name__.endswith("test_provision"):
+        return
+    from pathlib import Path
+    from app import runtime
+    monkeypatch.setattr(runtime, "audio_python", lambda: Path("Z:/no-audio-engine/python.exe"))

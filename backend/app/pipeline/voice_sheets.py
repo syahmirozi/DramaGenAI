@@ -39,6 +39,7 @@ async def design_engine(s: Optional[settings_store.Settings] = None) -> Optional
         return "server" if s.role("voice") else None
     if s.local.voice_engine != "qwen3":
         return None
+    await audio_engine.ensure_running()
     return "local" if audio_engine.DESIGN in await audio_engine.models() else None
 
 

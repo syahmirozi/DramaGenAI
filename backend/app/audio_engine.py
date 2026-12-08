@@ -24,6 +24,15 @@ def data_url(path: Path) -> str:
     return "data:audio/wav;base64," + base64.b64encode(Path(path).read_bytes()).decode()
 
 
+async def ensure_running() -> None:
+    """Start the engine if the app stopped it to free RAM for ComfyUI (no-op when it runs or isn't installed)."""
+    from . import settings_store
+    from .runtime import MODE_ENGINES, runtime
+    s = settings_store.load()
+    if runtime.started and "audio" in MODE_ENGINES[s.mode]:
+        await runtime._start_engine("audio", s)
+
+
 async def models() -> list[str]:
     """Models the engine has installed ([] when it isn't running)."""
     try:
@@ -62,7 +71,13 @@ async def speech(dest: Path, text: str, model: str, *, voice: Optional[str] = No
 
 
 async def free() -> None:
-    """Unload Qwen3-TTS from the GPU before ComfyUI work (no-op when the engine isn't running)."""
+    """Before ComfyUI work. With 16 GB RAM an idle engine (torch + CUDA, ~4 GB) still pushes ComfyUI into the
+    pagefile, so the app stops the engine it started (voices start it again); one it didn't start just
+    unloads its models."""
+    from .runtime import runtime
+    if "audio" in runtime.procs:
+        runtime.stop_engines({"audio"})
+        return
     try:
         async with httpx.AsyncClient(timeout=30) as c:
             await c.post(f"{AUDIO_URL}/free")

@@ -66,6 +66,8 @@ async def generate_voices(project: Project, shot_ids: Optional[list[str]] = None
     lines = [(s, i, ln) for s in shots for i, ln in enumerate(s.dialogue)]
     speakers = {ln.character_id for _, _, ln in lines if ln.character_id in chars}
     tts_model = s.role("tts")[1] if server and s.role("tts") else ""
+    if not server:
+        await audio_engine.ensure_running()
     want_clone = server_media.clones(tts_model) if server else s.local.voice_engine == "qwen3"
     local_clone = (not server and want_clone and audio_engine.CLONE in await audio_engine.models())
     if local_clone:  # Qwen3-TTS shares the GPU: ComfyUI (and Ollama) let go first
