@@ -122,7 +122,7 @@ async def test_free_local_skips_ollama_in_claude_mode(monkeypatch):
 
 async def test_runtime_claude_mode_starts_only_comfyui_and_checks_the_cli(monkeypatch):
     async def up(url, headers=None, timeout=3):
-        return "8188" in url  # ComfyUI already running
+        return config.COMFY_URL in url  # ComfyUI already running
 
     async def status(exe=None):
         return {"found": True, "logged_in": False, "error": "not logged in: run `claude` once and sign in (/login)"}

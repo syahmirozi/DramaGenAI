@@ -214,7 +214,7 @@ async def test_runtime_server_mode_starts_nothing_and_lists_issues(monkeypatch):
 
 async def test_runtime_local_mode_uses_running_engines_and_reports_missing(monkeypatch, tmp_path):
     async def up(url, headers=None, timeout=3):
-        return "11434" in url  # Ollama already running, ComfyUI not
+        return config.OLLAMA_URL in url  # Ollama already running, ComfyUI not
     monkeypatch.setattr(runtime, "_up", up)
     settings_store.update(SettingsUpdate(local=settings_store.LocalEngines(
         ollama_exe=str(tmp_path / "nope.exe"), comfy_dir=str(tmp_path), comfy_python=str(tmp_path / "python.exe"))))
@@ -222,7 +222,7 @@ async def test_runtime_local_mode_uses_running_engines_and_reports_missing(monke
     st = await rt.start("local", ask_on_start=False)
     states = {e.name: e for e in st.engines}
     assert states["ollama"].state == "external" and states["comfyui"].state == "failed"
-    assert "python.exe" in states["comfyui"].error and st.issues and not settings_store.load().ask_on_start
+    assert "not found" in states["comfyui"].error and st.issues and not settings_store.load().ask_on_start
     rt.stop_engines()  # never touches the external Ollama
     assert {e.name: e.state for e in rt.engines.values()} == {"ollama": "external", "comfyui": "stopped", "audio": "stopped"}
 

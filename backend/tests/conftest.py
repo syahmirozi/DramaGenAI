@@ -1,4 +1,5 @@
 import pytest
+from pathlib import Path
 
 from app import config
 from app.ollama_client import LLMError
@@ -7,8 +8,12 @@ from app.pipeline import sheets
 
 @pytest.fixture(autouse=True)
 def _isolated_data_dir(tmp_path_factory, monkeypatch):
-    """Keep metrics.jsonl and other data/ writes out of the real data folder during tests."""
-    monkeypatch.setattr(config, "DATA_DIR", tmp_path_factory.mktemp("data"))
+    """Keep metrics.jsonl, settings.json and other data/ writes out of the real data folder during tests
+    (the real settings may switch on Qwen-Image-Edit, server mode, …)."""
+    from app import settings_store
+    data = tmp_path_factory.mktemp("data")
+    monkeypatch.setattr(config, "DATA_DIR", data)
+    monkeypatch.setattr(settings_store, "SETTINGS_PATH", data / "settings.json")
 
 
 class _NoTagLLM:
@@ -46,3 +51,22 @@ def _no_real_audio_engine(monkeypatch, request):
     from pathlib import Path
     from app import runtime
     monkeypatch.setattr(runtime, "audio_python", lambda: Path("Z:/no-audio-engine/python.exe"))
+
+
+@pytest.fixture(autouse=True)
+def _no_real_engines(monkeypatch):
+    """The app may be running on this PC (ComfyUI :8188, Ollama, the audio engine): tests must never send it
+    work. Point every engine URL at a closed port, so a test that forgets a fake fails fast instead."""
+    from app import comfy_client, ollama_client, runtime
+    comfy, ollama, audio = "http://127.0.0.1:9", "http://127.0.0.1:7", "http://127.0.0.1:13"  # closed ports
+    monkeypatch.setattr(config, "COMFY_URL", comfy)
+    monkeypatch.setattr(config, "OLLAMA_URL", ollama)
+    monkeypatch.setattr(comfy_client.Comfy.__init__, "__defaults__", (comfy, 1.5))
+    monkeypatch.setattr(ollama_client.Ollama.__init__, "__defaults__",
+                        (ollama, *ollama_client.Ollama.__init__.__defaults__[1:]))
+    monkeypatch.setattr(runtime, "AUDIO_URL", audio)
+    from app import audio_engine
+    monkeypatch.setattr(audio_engine, "AUDIO_URL", audio)
+    # and never launch the real engines (this PC has them installed)
+    monkeypatch.setattr(runtime.Runtime, "_command", lambda self, name, s: (
+        [f"Z:/no-engine/{name}.exe"], Path("Z:/no-engine"), {}))
