@@ -14,7 +14,7 @@ from typing import Optional
 
 from pydantic import BaseModel, Field
 
-from .. import config, llm as llm_choice, metrics, prompts, storage, workflows
+from .. import config, llm as llm_choice, metrics, prompts, server_media, settings_store, storage, workflows
 from ..comfy_client import Comfy
 from ..ollama_client import Ollama, free_comfy
 from ..schemas import (Character, CharacterDraft, EpisodePlan, EpisodePlanDraft, OutlineDraft, Project,
@@ -305,21 +305,34 @@ async def generate_cover(series: Series, prompt: Optional[str] = None, use_chara
     comfy = comfy or Comfy()
     sdir = storage.series_dir(series.id)
     leads = series.characters[:2]
+    server = settings_store.load().mode == "server"
     refs: list[str] = []
+    ref_paths: list = []
     if use_characters and leads:
         await generate_portraits(series, [c.id for c in leads], comfy=comfy, only_missing=True,
                                  progress=scaled(progress, 0, 0.4))
-        refs = [await comfy.upload(sdir / c.portrait, f"{series.id}_{c.id}.png")
-                for c in leads if c.portrait and (sdir / c.portrait).is_file()]
+        ref_paths = [sdir / c.portrait for c in leads if c.portrait and (sdir / c.portrait).is_file()]
+        if not server:
+            refs = [await comfy.upload(p, f"{series.id}_{p.stem}.png") for p in ref_paths]
     await llm_choice.free_local()
     text = (prompt or "").strip() or cover_prompt(series, leads)
     seed = new_seed()
+    rel = f"covers/{seed}.png"
     await progress("Painting the cover", 0.5)
-    wf = workflows.cover(series.style, text, seed, f"dramagen/{series.id}/cover", refs)
-    with metrics.timed("cover", series.id, model=_checkpoint(series.style), item="cover", seed=seed, refs=len(refs)):
-        files = await comfy.run(wf)
-        rel = f"covers/{seed}.png"
-        await comfy.download(files[0], sdir / rel)
+    if server:  # leads' portraits as Picture 1, 2 on the server's image model
+        from .sheets import style_phrase
+        who = " ".join(f"The {visuals.age_noun(c)} is the person in Picture {i}." for i, c in enumerate(leads, 1)
+                       if i <= len(ref_paths))
+        with metrics.timed("cover", series.id, model=server_media.image_model(), item="cover", seed=seed,
+                           refs=len(ref_paths)):
+            await server_media.image(f"{style_phrase(series.style)}. {text}. {who} No text or letters.".strip(),
+                                     sdir / rel, refs=ref_paths, seed=seed, size=config.SERVER_SIZES["cover"])
+    else:
+        wf = workflows.cover(series.style, text, seed, f"dramagen/{series.id}/cover", refs)
+        with metrics.timed("cover", series.id, model=_checkpoint(series.style), item="cover", seed=seed,
+                           refs=len(refs)):
+            files = await comfy.run(wf)
+            await comfy.download(files[0], sdir / rel)
     series.cover, series.cover_seed, series.cover_prompt = rel, seed, text
     storage.save_series(series)
     await progress("Cover ready", 1.0)

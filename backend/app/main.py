@@ -1,23 +1,23 @@
 """DramaGenAI API.  Run from backend/:  .venv\\Scripts\\uvicorn app.main:app --port 8000"""
 from __future__ import annotations
 
-import asyncio
 import logging
 import mimetypes
+import os
+from pathlib import Path
 from contextlib import asynccontextmanager
 from typing import Optional
 
-import httpx
 from fastapi import FastAPI, File, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import (config, llm as llm_choice, ollama_service, routes_insights, routes_publish, routes_series,
-               settings_store, storage)
+from . import (config, routes_insights, routes_publish, routes_series, server_media, settings_store, storage)
 from .deps import ensure_idle as _ensure_idle, load_project as _load
 from .jobs import Job, manager as jobs
 from .openai_client import OpenAIChat
+from .runtime import RuntimeStatus, autostart, runtime
 from .pipeline import motion
 from .pipeline.runner import STAGES, run_stage
 from .schemas import Project, ProjectCreate, ProjectSettings, Story
@@ -32,12 +32,13 @@ mimetypes.add_type("text/javascript", ".js")
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     jobs.start()
-    try:  # Ollama runs only while a setting uses it (also after a reboot)
-        await asyncio.to_thread(ollama_service.apply)
+    try:  # startup question turned off: start the remembered mode now
+        await autostart()
     except Exception as exc:  # unreadable settings etc.: never block startup
-        logging.getLogger(__name__).warning("Ollama service check failed: %s", exc)
+        logging.getLogger(__name__).warning("runtime autostart failed: %s", exc)
     yield
     await jobs.stop()
+    runtime.stop_engines()  # never leave Ollama/ComfyUI running after the app
 
 
 app = FastAPI(title="DramaGenAI", lifespan=lifespan)
@@ -58,26 +59,42 @@ for _r in (routes_series.router, routes_insights.router, routes_publish.router):
     app.include_router(_r)
 
 
-async def _up(client: httpx.AsyncClient, url: str, headers: Optional[dict] = None) -> bool:
-    try:
-        return (await client.get(url, headers=headers)).status_code == 200
-    except httpx.HTTPError:
-        return False
-
-
 @app.get("/api/health")
 async def health():
-    """Local engines, each inference server, and whether local Ollama is used at all."""
-    s = settings_store.load()
-    out = {"script_provider": s.script_provider, "ollama_needed": llm_choice.ollama_needed(s)}
-    async with httpx.AsyncClient(timeout=3) as client:
-        checks = [_up(client, f"{config.OLLAMA_URL}/api/tags"), _up(client, f"{config.COMFY_URL}/system_stats")]
-        checks += [_up(client, f"{x.base_url}/models", {"Authorization": f"Bearer {x.api_key}"} if x.api_key else None)
-                   for x in s.servers]
-        res = await asyncio.gather(*checks)
-    out["ollama"], out["comfyui"] = res[0], res[1]
-    out["servers"] = {x.id: ok for x, ok in zip(s.servers, res[2:])}
+    """Mode, local engines and each inference server."""
+    st = await runtime.status()
+    out = {"mode": st.mode, "started": st.started, "servers": st.servers}
+    for e in st.engines:
+        out[e.name] = e.state in ("running", "external")
     return out
+
+
+@app.get("/api/runtime", response_model=RuntimeStatus)
+async def runtime_status():
+    return await runtime.status()
+
+
+class RuntimeStart(BaseModel):
+    mode: settings_store.Mode
+    ask_on_start: Optional[bool] = None
+
+
+@app.post("/api/runtime/start", response_model=RuntimeStatus)
+async def runtime_start(data: RuntimeStart):
+    """Startup choice: run models on this PC (starts Ollama + ComfyUI) or on the inference servers."""
+    if jobs.active():
+        raise HTTPException(409, "wait for the running job before switching")
+    try:
+        return await runtime.start(data.mode, data.ask_on_start)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+
+@app.post("/api/runtime/shutdown")
+def runtime_shutdown():
+    """Desktop window closing: stop the engines this app started."""
+    runtime.stop_engines()
+    return {"ok": True}
 
 
 @app.get("/api/settings", response_model=settings_store.SettingsPublic)
@@ -87,26 +104,11 @@ def get_settings():
 
 @app.put("/api/settings", response_model=settings_store.SettingsPublic)
 def put_settings(data: settings_store.SettingsUpdate):
-    before = llm_choice.ollama_needed(settings_store.load())
     try:
         s = settings_store.update(data)
-    except ValueError as exc:  # e.g. OpenAI without key, server without model: nothing is saved
+    except ValueError as exc:  # a role pointing at a model the server doesn't serve: nothing is saved
         raise HTTPException(400, str(exc))
-    if llm_choice.ollama_needed(s) != before:  # local <-> server: start or stop the Ollama service
-        ollama_service.apply(s)
     return settings_store.public(s)
-
-
-@app.get("/api/settings/ollama")
-def ollama_status():
-    """Is local Ollama used by any setting, and is its service running?"""
-    return ollama_service.status()
-
-
-@app.post("/api/settings/ollama/apply")
-def ollama_apply():
-    """Start or stop the Ollama service to match the settings (e.g. after it was changed by hand)."""
-    return ollama_service.apply()
 
 
 @app.post("/api/settings/servers/{server_id}/test")
@@ -123,28 +125,15 @@ async def test_server(server_id: str):
         raise HTTPException(400, str(exc))
     ids = [m["id"] for m in found]
     srv.models, srv.chat_models = ids, [m["id"] for m in found if m["chat"]]
+    srv.voices = await server_media.list_voices(srv)
     settings_store.save(s)
-    return {"ok": True, "models": found, "settings": settings_store.public(s)}
+    return {"ok": True, "models": found, "voices": srv.voices, "settings": settings_store.public(s)}
 
 
 @app.get("/api/video-models", response_model=list[motion.VideoModeInfo])
 def list_video_models():
     """Pan/zoom, local ComfyUI models and cloud models (with price estimate and whether a key is set)."""
     return list(motion.video_modes().values())
-
-
-@app.post("/api/settings/openai/test")
-async def test_openai():
-    """Check the saved key and list chat models it can use."""
-    s = settings_store.load()
-    key = s.effective_key()
-    if not key:
-        raise HTTPException(400, "no OpenAI API key saved")
-    try:
-        models = await OpenAIChat(key, s.openai_model, s.openai_base_url).list_models()
-    except Exception as exc:
-        raise HTTPException(400, str(exc))
-    return {"ok": True, "models": models, "model_available": s.openai_model in models}
 
 
 @app.get("/api/projects", response_model=list[Project])
@@ -264,6 +253,19 @@ async def ws_jobs(ws: WebSocket):
         jobs.unsubscribe(q)
 
 
+def _apply_workspace() -> None:
+    """Settings → workspace picks the projects folder (the DRAMA_PROJECTS_DIR env var still wins)."""
+    if os.environ.get("DRAMA_PROJECTS_DIR"):
+        return
+    try:
+        ws = settings_store.load().workspace
+    except Exception:
+        return
+    if ws:
+        config.PROJECTS_DIR = Path(ws)
+
+
+_apply_workspace()
 config.PROJECTS_DIR.mkdir(parents=True, exist_ok=True)
 app.mount("/files", StaticFiles(directory=config.PROJECTS_DIR), name="files")
 

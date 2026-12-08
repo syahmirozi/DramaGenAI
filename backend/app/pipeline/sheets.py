@@ -17,7 +17,7 @@ from typing import Optional, Union
 import httpx
 from pydantic import BaseModel
 
-from .. import llm as llm_choice, metrics, prompts, storage, workflows
+from .. import config, llm as llm_choice, metrics, prompts, server_media, settings_store, storage, workflows
 from ..comfy_client import Comfy
 from ..ollama_client import LLMError, Ollama, free_comfy
 from ..schemas import Character, Location, Look, Project, Series
@@ -89,6 +89,37 @@ def view_prompt(c: Character, look: Look, style: str, view: str) -> str:
              "back": "full body photo, standing, seen from behind, back view"}[view]
     return (f"{frame}, a {c.age}-year-old {age_noun(c)}, {body}, wearing {outfit}, neutral expression, "
             "plain light grey studio backdrop, soft even lighting")
+
+
+# ---------- server mode prompts (natural language for vLLM-Omni image models) ----------
+
+STYLE_PHRASE = {"anime": "Anime illustration, clean line art, cel shading, vivid colours",
+                "realistic": "Photorealistic cinematic photo, natural skin texture, 35mm lens"}
+
+
+def style_phrase(style: str) -> str:
+    return STYLE_PHRASE.get(style, STYLE_PHRASE["realistic"])
+
+
+def server_view_prompt(c: Character, look: Look, style: str, view: str) -> str:
+    """face: text only; front: edit with the face as Picture 1; back: edit with the front view as Picture 1."""
+    who = f"a {c.age}-year-old {age_noun(c)}, {look.appearance or c.appearance}"
+    backdrop = "Plain light grey studio background, soft even lighting, the whole figure in frame."
+    if view == "face":
+        return (f"{style_phrase(style)}. Character reference portrait: close-up head and shoulders of {who}, "
+                f"wearing {look.wardrobe or c.wardrobe}. Neutral expression, looking at the camera. "
+                "Plain light grey background, soft even lighting.")
+    if view == "front":
+        return (f"{style_phrase(style)}. The same person as Picture 1 (same face, hair, skin tone and age), full body, "
+                f"standing, front view, arms relaxed, looking at the camera, wearing {look.wardrobe or c.wardrobe}. "
+                + backdrop)
+    return (f"{style_phrase(style)}. The same person in the same outfit as Picture 1, full body, standing, "
+            "seen from behind, back view. " + backdrop)
+
+
+def server_plate_prompt(loc: Location, style: str) -> str:
+    return (f"{style_phrase(style)}. Empty location, wide establishing shot, nobody in the frame: "
+            f"{loc.description or loc.name}. Natural light, vertical frame.")
 
 
 # ---------- tags (LLM) ----------
@@ -211,8 +242,23 @@ def compose_sheet(paths: list[Path], dest: Path) -> bool:
 
 
 async def render_sheet(owner: Owner, c: Character, look: Look, comfy: Comfy) -> tuple[dict[str, str], int]:
-    """Render face -> front (face ref) -> back (outfit ref) and the composite. Returns (paths, seed)."""
+    """Render face -> front (face ref) -> back (outfit ref) and the composite. Returns (paths, seed).
+    Server mode: the same chain on the server's image model (front/back as reference edits)."""
     base, seed, paths = _dir(owner), new_seed(), {}
+    if settings_store.load().mode == "server":
+        for view in VIEWS:
+            rel = f"characters/{c.id}_{look.id}_{view}_{seed}.png"
+            ref = {"front": paths.get("face"), "back": paths.get("front")}.get(view)
+            with metrics.timed("sheets", owner.id, model=server_media.image_model(), item=f"{c.id}.{look.id}.{view}",
+                               seed=seed):
+                await server_media.image(server_view_prompt(c, look, owner.style, view), base / rel,
+                                         refs=[base / ref] if ref else None, seed=seed,
+                                         size=config.SERVER_SIZES["face" if view == "face" else "body"])
+            paths[view] = rel
+        rel = f"characters/{c.id}_{look.id}_sheet_{seed}.png"
+        if compose_sheet([base / paths[v] for v in VIEWS], base / rel):
+            paths["sheet"] = rel
+        return paths, seed
     for view in VIEWS:
         face = await comfy.upload(base / paths["face"], f"{owner.id}_{c.id}_{look.id}_face.png") if view == "front" else None
         body = await comfy.upload(base / paths["front"], f"{owner.id}_{c.id}_{look.id}_front.png") if view == "back" else None
@@ -312,15 +358,22 @@ async def generate_plates(series: Series, loc_ids: Optional[list[str]] = None, *
     await ensure_tags(series, llm, progress=progress)
     await llm_choice.free_local()
     comfy = comfy or Comfy()
+    server = settings_store.load().mode == "server"
     for i, loc in enumerate(todo):
         await progress(f"Location {loc.name} ({i + 1}/{len(todo)})", 0.1 + 0.9 * i / len(todo))
         seed = new_seed()
-        wf = workflows.keyframe(series.style, plate_prompt(loc, series.style), seed,
-                                f"dramagen/{series.id}/plate_{loc.id}", [])
         rel = f"locations/{loc.id}_{seed}.png"
-        with metrics.timed("plates", series.id, model=workflows.STYLES[series.style].checkpoint, item=loc.id, seed=seed):
-            files = await comfy.run(wf)
-            await comfy.download(files[0], sdir / rel)
+        if server:
+            with metrics.timed("plates", series.id, model=server_media.image_model(), item=loc.id, seed=seed):
+                await server_media.image(server_plate_prompt(loc, series.style), sdir / rel, seed=seed,
+                                         size=config.SERVER_SIZES["plate"])
+        else:
+            wf = workflows.keyframe(series.style, plate_prompt(loc, series.style), seed,
+                                    f"dramagen/{series.id}/plate_{loc.id}", [])
+            with metrics.timed("plates", series.id, model=workflows.STYLES[series.style].checkpoint, item=loc.id,
+                               seed=seed):
+                files = await comfy.run(wf)
+                await comfy.download(files[0], sdir / rel)
         loc.plate, loc.plate_seed = rel, seed
         storage.save_series(series)
     await progress("Locations ready", 1.0)

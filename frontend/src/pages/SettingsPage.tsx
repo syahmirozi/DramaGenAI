@@ -1,65 +1,30 @@
 import { useCallback, useEffect, useState } from "react";
-import { ChevronDown, CircleCheck, KeyRound, LoaderCircle, PlugZap, RefreshCw, TriangleAlert } from "lucide-react";
-import { api, Health, Settings, SettingsUpdate } from "@/api";
+import { RefreshCw, TriangleAlert } from "lucide-react";
+import { api, RuntimeStatus, Settings } from "@/api";
 import { PageHeader } from "@/components/PageHeader";
+import { errText } from "@/components/series/shared";
 import { CloudVideoCard } from "@/components/settings/CloudVideoCard";
 import { InferenceServersCard } from "@/components/settings/InferenceServersCard";
-import { LanguageModelsCard } from "@/components/settings/LanguageModelsCard";
-import { ConfirmButton, errText, Field } from "@/components/series/shared";
+import { RolesCard } from "@/components/settings/RolesCard";
+import { RuntimeCard } from "@/components/settings/RuntimeCard";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { Input } from "@/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 
-type Msg = { ok: boolean; text: string };
-
 export default function SettingsPage({ onChanged }: { onChanged: () => void }) {
   const [s, setS] = useState<Settings | null>(null);
-  const [key, setKey] = useState("");
-  const [models, setModels] = useState<string[]>([]);
-  const [model, setModel] = useState("");
-  const [baseUrl, setBaseUrl] = useState("");
-  const [msg, setMsg] = useState<Msg | null>(null);
+  const [rt, setRt] = useState<RuntimeStatus | null>(null);
   const [loadErr, setLoadErr] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [health, setHealth] = useState<Health | null>(null);
 
-  const refreshHealth = useCallback(() => {
-    setHealth(null);
-    api.health().then(setHealth).catch(() => setHealth({ ollama: false, comfyui: false }));
-  }, []);
+  const refreshRuntime = useCallback(() => { setRt(null); api.runtime().then(setRt).catch(() => setRt(null)); }, []);
   useEffect(() => {
     api.settings_get().then(setS).catch((e) => setLoadErr(errText(e)));
-    refreshHealth();
-  }, [refreshHealth]);
-  useEffect(() => { if (s) { setModel(s.openai_model); setBaseUrl(s.openai_base_url); } }, [s]);
-
-  const act = async (fn: () => Promise<void>) => {
-    setBusy(true); setMsg(null);
-    try { await fn(); } catch (e) { setMsg({ ok: false, text: errText(e) }); } finally { setBusy(false); }
-  };
-  const test = () => act(async () => {
-    const r = await api.testOpenAI();
-    setModels(r.models);
-    setMsg({ ok: true, text: `Key works: ${r.models.length} chat models available${r.model_available ? "" : " (pick one below)"}.` });
-  });
-  const saveKey = () => act(async () => {
-    setS(await api.settings_put({ openai_api_key: key }));
-    setKey("");
-    const r = await api.testOpenAI();
-    setModels(r.models);
-    setMsg({ ok: true, text: `Key works: ${r.models.length} chat models available${r.model_available ? "" : " (pick one below)"}.` });
-  });
-  const update = (data: SettingsUpdate) => act(async () => {
-    setS(await api.settings_put(data));
-    onChanged();
-  });
-  const saved = (n: Settings) => { setS(n); onChanged(); refreshHealth(); };
+    refreshRuntime();
+  }, [refreshRuntime]);
+  const saved = (n: Settings) => { setS(n); onChanged(); api.runtime().then(setRt).catch(() => {}); };
 
   if (!s) {
     return (
@@ -71,113 +36,43 @@ export default function SettingsPage({ onChanged }: { onChanged: () => void }) {
     );
   }
 
-  const modelOptions = models.includes(s.openai_model) ? models : [s.openai_model, ...models];
+  const health = { ollama: false, comfyui: false, servers: rt?.servers };
   return (
     <div className="mx-auto max-w-2xl space-y-4">
-      <PageHeader title="Settings" description="Language models, inference servers, OpenAI account, cloud video and service status" />
+      <PageHeader title="Settings" description="Where models run, your servers, the workspace folder and cloud video" />
 
-      <LanguageModelsCard s={s} onSaved={saved} />
-
+      <RuntimeCard s={s} rt={rt} onSaved={saved} onRuntime={(r) => { setRt(r); onChanged(); }} />
+      <RolesCard s={s} onSaved={saved} />
       <InferenceServersCard s={s} health={health} onSaved={saved} />
-
-      <Card className="gap-4 py-4">
-        <CardHeader className="px-4">
-          <CardTitle className="flex items-center gap-2 text-base"><KeyRound className="size-4" /> OpenAI account</CardTitle>
-          <CardDescription>
-            Uses an API key from platform.openai.com → API keys (billed per use there). A ChatGPT Plus/Pro subscription does not
-            include API access. The key stays on this PC and is never sent back to the browser.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="grid gap-4 px-4">
-          <div className="flex flex-wrap items-center gap-2 text-sm">
-            <span className={cn("size-2 rounded-full", s.openai_key_set ? "bg-success" : "bg-muted-foreground/50")} />
-            {s.openai_key_set
-              ? <span>Key saved <span className="font-mono">{s.openai_key_hint}</span>{s.openai_key_from_env && " (from OPENAI_API_KEY env var)"}</span>
-              : <span className="text-muted-foreground">No key saved</span>}
-          </div>
-          <form className="flex flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); if (key.trim()) saveKey(); }}>
-            <Field label={s.openai_key_set ? "Replace key" : "API key"} htmlFor="st-key" className="min-w-48 flex-1">
-              <Input id="st-key" type="password" autoComplete="off" placeholder="sk-…" value={key} onChange={(e) => setKey(e.target.value)} />
-            </Field>
-            <Button type="submit" disabled={busy || !key.trim()}>{busy ? <LoaderCircle className="animate-spin" /> : <CircleCheck />} Save &amp; test</Button>
-          </form>
-
-          {s.openai_key_set && (
-            <>
-              <div className="flex flex-wrap items-end gap-2">
-                <Field label="Model" htmlFor="st-model" className="min-w-48 flex-1">
-                  {models.length ? (
-                    <Select value={s.openai_model} disabled={busy} onValueChange={(v) => update({ openai_model: v })}>
-                      <SelectTrigger id="st-model" className="w-full"><SelectValue /></SelectTrigger>
-                      <SelectContent>{modelOptions.map((m) => <SelectItem key={m} value={m}>{m}</SelectItem>)}</SelectContent>
-                    </Select>
-                  ) : (
-                    <Input id="st-model" value={model} disabled={busy} onChange={(e) => setModel(e.target.value)}
-                      onBlur={() => model.trim() && model !== s.openai_model && update({ openai_model: model.trim() })} />
-                  )}
-                </Field>
-                <Button variant="outline" disabled={busy} onClick={test}><PlugZap /> Test connection</Button>
-              </div>
-              <Collapsible>
-                <CollapsibleTrigger asChild>
-                  <Button variant="ghost" size="sm" className="group px-2 text-muted-foreground">
-                    Advanced <ChevronDown className="transition-transform group-data-[state=open]:rotate-180" />
-                  </Button>
-                </CollapsibleTrigger>
-                <CollapsibleContent className="grid gap-3 pt-2">
-                  <Field label="Base URL (OpenAI-compatible)" htmlFor="st-base">
-                    <Input id="st-base" value={baseUrl} disabled={busy} onChange={(e) => setBaseUrl(e.target.value)}
-                      onBlur={() => baseUrl !== s.openai_base_url && update({ openai_base_url: baseUrl })} />
-                  </Field>
-                  {!s.openai_key_from_env && (
-                    <ConfirmButton variant="outline" size="sm" className="w-fit" disabled={busy} destructive confirmLabel="Remove key"
-                      title="Remove the saved OpenAI key?" description="Scripts switch back to the local Ollama model."
-                      onConfirm={() => update({ openai_api_key: "", ...(s.script_provider === "openai" ? { script_provider: "ollama" as const } : {}) })}>
-                      Remove saved key
-                    </ConfirmButton>
-                  )}
-                </CollapsibleContent>
-              </Collapsible>
-            </>
-          )}
-
-          {msg && (
-            <Alert variant={msg.ok ? "default" : "destructive"} className={msg.ok ? "border-success/40 text-success" : undefined}>
-              {msg.ok ? <CircleCheck /> : <TriangleAlert />}
-              <AlertDescription className={msg.ok ? "text-success" : undefined}>{msg.text}</AlertDescription>
-            </Alert>
-          )}
-        </CardContent>
-      </Card>
-
       <CloudVideoCard s={s} onSaved={saved} />
 
       <Card className="gap-3 py-4">
         <CardHeader className="px-4">
-          <CardTitle className="text-base">Services</CardTitle>
-          <CardDescription>Engines on this PC and your inference servers.</CardDescription>
+          <CardTitle className="text-base">Status</CardTitle>
+          <CardDescription>Engines this app runs on this PC, and your inference servers.</CardDescription>
           <CardAction>
-            <Button variant="ghost" size="icon-sm" aria-label="Refresh status" onClick={refreshHealth}><RefreshCw /></Button>
+            <Button variant="ghost" size="icon-sm" aria-label="Refresh status" onClick={refreshRuntime}><RefreshCw /></Button>
           </CardAction>
         </CardHeader>
         <CardContent className="flex flex-wrap gap-2 px-4">
-          <ServiceBadge name="Ollama" ok={health?.ollama} idle={health?.ollama_needed === false && !health?.ollama} />
-          <ServiceBadge name="ComfyUI" ok={health?.comfyui} />
-          {(s.servers ?? []).map((x) => <ServiceBadge key={x.id} name={x.label} ok={health?.servers?.[x.id]} />)}
-          {health?.script_provider && <Badge variant="outline">scripts: {health.script_provider}</Badge>}
+          {rt?.engines.map((e) => (
+            <StatusBadge key={e.name} name={e.name === "comfyui" ? "ComfyUI" : "Ollama"}
+              ok={e.state === "running" || e.state === "external" ? true : e.state === "failed" ? false : undefined}
+              text={e.state} />
+          ))}
+          {(s.servers ?? []).map((x) => <StatusBadge key={x.id} name={x.label} ok={rt?.servers?.[x.id]} />)}
         </CardContent>
       </Card>
     </div>
   );
 }
 
-/** idle: stopped on purpose (nothing uses it), shown grey instead of red. */
-function ServiceBadge({ name, ok, idle }: { name: string; ok?: boolean; idle?: boolean }) {
+/** ok undefined = idle (stopped on purpose), grey. */
+function StatusBadge({ name, ok, text }: { name: string; ok?: boolean; text?: string }) {
   return (
     <Badge variant="secondary" className="gap-1.5">
-      <span className={cn("size-2 rounded-full", ok == null ? "animate-pulse bg-muted-foreground"
-        : ok ? "bg-success" : idle ? "bg-muted-foreground/50" : "bg-destructive")} />
-      {name} {ok == null ? "…" : ok ? "up" : idle ? "off (not used)" : "down"}
+      <span className={cn("size-2 rounded-full", ok == null ? "bg-muted-foreground/50" : ok ? "bg-success" : "bg-destructive")} />
+      {name} {text ?? (ok == null ? "…" : ok ? "up" : "down")}
     </Badge>
   );
 }

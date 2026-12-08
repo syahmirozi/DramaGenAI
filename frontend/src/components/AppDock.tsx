@@ -15,7 +15,13 @@ const ITEMS = [
 /** Floating bottom navigation dock (phone-first, also used on desktop). */
 export function AppDock({ active, health }: { active: string; health: Health | null }) {
   const running = activeJob(useJobs());
-  const ok = health ? health.ollama && health.comfyui : null;
+  // local mode: Ollama + ComfyUI must be up; server mode: every inference server must answer
+  const servers = Object.values(health?.servers ?? {});
+  const ok = !health ? null : health.mode === "server" ? servers.length > 0 && servers.every(Boolean)
+    : health.ollama && health.comfyui;
+  const status = !health ? "" : health.mode === "server"
+    ? `Server mode · ${servers.filter(Boolean).length}/${servers.length} servers up`
+    : `This PC · Ollama ${health.ollama ? "up" : "down"} · ComfyUI ${health.comfyui ? "up" : "down"}`;
   return (
     <nav className="fixed inset-x-0 bottom-0 z-40 flex justify-center px-4 pb-[max(env(safe-area-inset-bottom),12px)]">
       <div className="flex items-center gap-1 rounded-2xl border bg-card/90 p-1.5 shadow-lg shadow-black/30 backdrop-blur">
@@ -35,7 +41,7 @@ export function AppDock({ active, health }: { active: string; health: Health | n
             </TooltipTrigger>
             <TooltipContent side="top">
               {key === "settings" && health
-                ? `Ollama ${health.ollama ? "up" : "down"} · ComfyUI ${health.comfyui ? "up" : "down"}`
+                ? status
                 : key === "series" && running ? `${running.kind}: ${running.message || running.status}` : label}
             </TooltipContent>
           </Tooltip>

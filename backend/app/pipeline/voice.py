@@ -1,4 +1,4 @@
-"""Stage 3b: dialogue audio with Kokoro (CPU, in-process)."""
+"""Stage 3b: dialogue audio with Kokoro (CPU, in-process) in local mode, or the server's TTS model in server mode."""
 from __future__ import annotations
 
 import asyncio
@@ -42,17 +42,29 @@ def synth(text: str, voice: str, speed: float, path) -> float:
 
 async def generate_voices(project: Project, shot_ids: Optional[list[str]] = None, *,
                           progress: Progress = noop_progress) -> None:
+    """Kokoro on this PC (local mode) or the server's TTS model (server mode, emotion as an instruction)."""
+    from .. import server_media, settings_store  # late: server_media imports cloud_video -> assemble -> voice
+    s = settings_store.load()
+    server = s.mode == "server"
     chars = char_map(project)
     pdir = storage.project_dir(project.id)
     shots = pick_shots(project, shot_ids)
     lines = [(s, i, ln) for s in shots for i, ln in enumerate(s.dialogue)]
     for n, (shot, i, ln) in enumerate(lines):
         await progress(f"Voice {shot.id} line {i + 1}", n / max(1, len(lines)))
-        voice = chars[ln.character_id].voice if ln.character_id in chars else config.NARRATOR_VOICE
+        c = chars.get(ln.character_id)
+        voice = c.voice if c else config.NARRATOR_VOICE
         rel = f"audio/{shot.id}_{i}.wav"
-        with metrics.timed("voices", project.id, model=f"kokoro:{voice}", item=f"{shot.id}_{i}") as m:
-            ln.audio_s = await asyncio.to_thread(synth, ln.text, voice, _speed_for(ln.emotion), pdir / rel)
-            m["audio_s"] = ln.audio_s
+        if server:
+            sv = server_media.server_voice(voice, c.gender if c else None, s)
+            with metrics.timed("voices", project.id, model=f"server:{sv}", item=f"{shot.id}_{i}") as m:
+                ln.audio_s = await server_media.speech(ln.text, sv, pdir / rel, speed=_speed_for(ln.emotion),
+                                                       instructions=f"Speak {ln.emotion}." if ln.emotion else "", s=s)
+                m["audio_s"] = ln.audio_s
+        else:
+            with metrics.timed("voices", project.id, model=f"kokoro:{voice}", item=f"{shot.id}_{i}") as m:
+                ln.audio_s = await asyncio.to_thread(synth, ln.text, voice, _speed_for(ln.emotion), pdir / rel)
+                m["audio_s"] = ln.audio_s
         ln.audio = rel
     # make sure every shot is long enough for its lines (+ gaps)
     for shot in shots:

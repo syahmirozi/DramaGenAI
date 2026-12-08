@@ -35,7 +35,8 @@ export function InferenceServersCard({ s, health, onSaved }:
     const r = await api.testServer(srv.id);
     onSaved(r.settings);
     const chat = r.models.filter((m) => m.chat).length;
-    return { ok: true, text: `${srv.label}: ${r.models.length} model(s), ${chat} chat, ${r.models.length - chat} other (video).` };
+    return { ok: true, text: `${srv.label}: ${r.models.length} model(s), ${chat} chat, ${r.models.length - chat} other`
+      + `${r.voices?.length ? `, ${r.voices.length} voices` : ""}.` };
   });
   const add = (u: ServerUpdate) => run("add", async () => {
     const saved = await api.settings_put({ servers: [...asUpdates(servers), u] });
@@ -57,9 +58,9 @@ export function InferenceServersCard({ s, health, onSaved }:
       <CardHeader className="px-4">
         <CardTitle className="flex items-center gap-2 text-base"><Server className="size-4" /> Inference servers</CardTitle>
         <CardDescription>
-          Your own OpenAI-compatible servers (vLLM, vLLM-Omni, SGLang …) on the network. Chat models can write scripts and
-          check keyframes (Language models above); video models render clips and show up in each episode's video picker.
-          The same video model on several servers renders clips in parallel.
+          Your own vLLM / vLLM-Omni servers on the network. Test one to list its models and voices, pick a model per job
+          under Server models, and switch on its video models: they show up in each episode's video picker. The same
+          video model on several servers renders clips in parallel.
         </CardDescription>
       </CardHeader>
       <CardContent className="grid gap-3 px-4">
@@ -89,6 +90,7 @@ export function InferenceServersCard({ s, health, onSaved }:
                 </ConfirmButton>
               </div>
               {srv.models.length === 0 && <p className="text-xs text-muted-foreground">No models yet: press Test.</p>}
+              {srv.voices?.length > 0 && <p className="truncate text-xs text-muted-foreground">Voices: {srv.voices.join(", ")}</p>}
               {srv.chat_models.map((m) => (
                 <div key={m} className="flex items-center gap-2 text-sm">
                   <span className="min-w-0 flex-1 truncate font-mono text-xs">{m}</span>

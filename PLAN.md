@@ -270,6 +270,15 @@ The user has two DGX Sparks running vLLM / vLLM-Omni on the LAN (first one: `htt
 | 4 s, 768×1344, 1 reference | 256 s, 96 frames @24, H.264 + 32 kHz stereo AAC |
 | 5 s, earlier jobs on the server | 255–455 s |
 
+## 7k. Desktop app: local or server for every model (2026-12-08)
+
+- **No more Windows services.** `desktop/` is a Tauri v2 shell: it starts `python -m app.desktop` (backend venv), shows a splash until `/api/health` answers, opens the UI, and on close calls `/api/runtime/shutdown` and kills the backend tree. Build: `build.cmd` (tests → UI → NSIS installer). The debug shell compiles (Rust 1.97, tauri 2).
+- **Startup choice** (`runtime.py`, `StartupPage.tsx`): local starts Ollama + ComfyUI as child processes (reuses one already listening, never stops what it didn't start; logs in `logs/`); server starts nothing and lists what's missing (a model per role, a video model, servers that don't answer). "Ask every time" can be turned off; the remembered mode then starts with the API.
+- **Every stage follows the mode:** scripts/tags (`llm.script_llm`), keyframe check (`llm.vision_llm`), sheets (face → front with the face as Picture 1 → back with the front as Picture 1), keyframes (sheet fronts + location plate as Pictures), plates, cover (`server_media.image`: `/v1/images/generations` or `/v1/images/edits`), voices (`server_media.speech`: `/v1/audio/speech`, emotion as `instructions`, Kokoro voices mapped by position onto server voices per gender), video (local models only in local mode, server models only in server mode).
+- **Workspace folder** setting (projects location; env `DRAMA_PROJECTS_DIR` still wins), LAN access toggle, local engine paths.
+- Removed: the OpenAI script writer (saved key kept), `ollama_service.py`, Servy install/deploy scripts. `scripts/uninstall_services.ps1` removes the old services and no longer restores the Ollama tray app.
+- Live on the Spark (now serving base `MiniMaxAI/MiniMax-H3`): image and speech endpoints return clear errors ("does not support image generation" / "Speech API") until those models are deployed. Base H3 per-shot uses `fl2va` (keyframe = first frame); a 4 s fl2va job ran far longer than FastH3 (50 steps vs 8), see below.
+
 ## 8. Decisions
 
 | Topic | Decision |

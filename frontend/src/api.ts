@@ -131,38 +131,52 @@ export interface CloudVideoModel {
 export interface InferenceServer {
   id: string; label: string; base_url: string; key_set: boolean; key_hint?: string | null;
   models: string[];        // from the last connection test
-  chat_models: string[];   // answered a chat request: can write scripts / check keyframes
+  chat_models: string[];   // answered a chat request: scripts / keyframe check
   video_models: string[];  // enabled as video modes
+  voices: string[];        // TTS speakers the server lists
 }
 export interface ServerUpdate {
   id?: string; label: string; base_url: string; api_key?: string;
-  models?: string[]; chat_models?: string[]; video_models?: string[];
+  models?: string[]; chat_models?: string[]; video_models?: string[]; voices?: string[];
 }
-export type LLMProvider = "ollama" | "openai" | "server";
+/** Where every model runs, chosen at startup: this PC (Ollama + ComfyUI + Kokoro) or your servers. */
+export type Mode = "local" | "server";
+export type Role = "script" | "vision" | "image" | "tts";
+export const ROLES: { key: Role; label: string; hint: string }[] = [
+  { key: "script", label: "Scripts + tags", hint: "chat model" },
+  { key: "vision", label: "Keyframe check", hint: "vision chat model (e.g. Qwen2.5-VL)" },
+  { key: "image", label: "Images", hint: "image model with reference editing (e.g. Qwen-Image-Edit, FLUX.2)" },
+  { key: "tts", label: "Voices", hint: "text-to-speech model (e.g. Qwen3-TTS)" },
+];
+export interface RoleRef { server: string; model: string }
+export interface Voices { female: string[]; male: string[]; narrator?: string | null }
+export interface LocalEngines { ollama_exe: string; comfy_dir: string; comfy_python: string }
 
 export interface Settings {
-  script_provider: LLMProvider; openai_model: string; openai_base_url: string;
-  openai_key_set: boolean; openai_key_hint?: string | null; openai_key_from_env: boolean;
-  script_server?: string | null; script_model?: string | null;
-  qc_provider: "ollama" | "server"; qc_server?: string | null; qc_model?: string | null;
+  mode: Mode; ask_on_start: boolean; lan_access: boolean;
+  workspace?: string | null; workspace_active: string;   // projects folder (saved / in use now)
+  roles: Partial<Record<Role, RoleRef>>; voices: Voices; local: LocalEngines;
   servers: InferenceServer[];
   cloud_keys: Record<CloudProvider, { set: boolean; hint?: string | null; from_env: boolean }>;
   cloud_budget_usd: number;
   custom_video_models: CloudVideoModel[];
 }
-export type SettingsUpdate = Partial<Pick<Settings, "script_provider" | "openai_model" | "openai_base_url"
-  | "script_server" | "script_model" | "qc_provider" | "qc_server" | "qc_model"
+export type SettingsUpdate = Partial<Pick<Settings, "ask_on_start" | "lan_access" | "voices" | "local"
   | "cloud_budget_usd" | "custom_video_models">> & {
-  openai_api_key?: string; fal_api_key?: string; replicate_api_token?: string; servers?: ServerUpdate[];
+  roles?: Partial<Record<Role, RoleRef | null>>; workspace?: string;
+  fal_api_key?: string; replicate_api_token?: string; servers?: ServerUpdate[];
 };
 export interface Health {
-  ollama: boolean; comfyui: boolean; script_provider?: string;
-  ollama_needed?: boolean;              // false: nothing runs on local Ollama, its service is kept stopped
+  mode?: Mode; started?: boolean; ollama: boolean; comfyui: boolean;
   servers?: Record<string, boolean>;   // inference server id -> answers /models
 }
-/** Local Ollama service vs Settings (GET /api/settings/ollama). */
-export interface OllamaStatus { needed: boolean; service?: string | null; state?: string | null; error?: string | null }
-export interface ServerTest { ok: boolean; models: { id: string; chat: boolean }[]; settings: Settings }
+export interface EngineStatus { name: string; state: "stopped" | "starting" | "running" | "external" | "failed"; pid?: number | null; error?: string | null }
+/** GET /api/runtime: the chosen mode, local engines and what still blocks it. */
+export interface RuntimeStatus {
+  mode: Mode; started: boolean; ask_on_start: boolean; engines: EngineStatus[];
+  servers: Record<string, boolean>; issues: string[];
+}
+export interface ServerTest { ok: boolean; models: { id: string; chat: boolean }[]; voices: string[]; settings: Settings }
 
 // ---------- analytics ----------
 
@@ -276,10 +290,9 @@ export const api = {
   settings_get: () => req<Settings>("GET", "/api/settings"),
   settings_put: (data: SettingsUpdate) => req<Settings>("PUT", "/api/settings", data),
   videoModels: () => req<VideoModeInfo[]>("GET", "/api/video-models"),
-  testOpenAI: () => req<{ ok: boolean; models: string[]; model_available: boolean }>("POST", "/api/settings/openai/test"),
   testServer: (id: string) => req<ServerTest>("POST", `/api/settings/servers/${encodeURIComponent(id)}/test`),
-  ollamaStatus: () => req<OllamaStatus>("GET", "/api/settings/ollama"),
-  ollamaApply: () => req<OllamaStatus>("POST", "/api/settings/ollama/apply"),
+  runtime: () => req<RuntimeStatus>("GET", "/api/runtime"),
+  runtimeStart: (mode: Mode, ask_on_start?: boolean) => req<RuntimeStatus>("POST", "/api/runtime/start", { mode, ask_on_start }),
 
   // standalone dramas + episodes (an episode is a Project with series_id)
   projects: () => req<Project[]>("GET", "/api/projects"),

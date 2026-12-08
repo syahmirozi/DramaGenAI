@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>DramaGenAI</title>
+  <style>
+    html, body { height: 100%; margin: 0; background: #0f1115; color: #e6e6e6; font: 15px system-ui, sans-serif; }
+    main { height: 100%; display: grid; place-items: center; text-align: center; }
+    .dot { width: 10px; height: 10px; border-radius: 50%; background: #e2457a; display: inline-block;
+           animation: pulse 1s infinite alternate; margin-right: 8px; }
+    @keyframes pulse { from { opacity: .3 } to { opacity: 1 } }
+    #err { color: #ff8a8a; max-width: 560px; white-space: pre-wrap; margin-top: 12px; }
+  </style>
+</head>
+<body>
+  <main>
+    <div>
+      <div><span class="dot"></span><span id="msg">Starting DramaGenAI…</span></div>
+      <div id="err"></div>
+    </div>
+  </main>
+  <script>
+    // called by the shell (src-tauri/src/main.rs) when the backend doesn't come up
+    window.showError = (text) => {
+      document.getElementById("msg").textContent = "DramaGenAI could not start";
+      document.getElementById("err").textContent = text;
+    };
+  </script>
+</body>
+</html>

@@ -94,17 +94,27 @@ def server_models(s: settings_store.Settings) -> list[CloudVideoModel]:
     for mid, ids in pools.items():
         name, where = mid.rsplit("/", 1)[-1], " + ".join(s.server(i).label for i in ids)
         key = "srv_" + _slug(mid)
-        if H3_RE.search(mid.lower()):  # MiniMax H3 / FastH3 Omni: reference images -> video with sound
+        if H3_RE.search(mid.lower()):  # MiniMax H3 / FastH3 Omni: video with sound
             base = dict(provider="server", endpoint=mid, servers=ids, image_field="input_references",
                         durations=list(range(4, 16)), duration_field="seconds", seed_field="seed", audio=True,
                         extra={"size": H3_SIZE, "extra_params": {"task": "ref2va"}})
-            out.append(CloudVideoModel(key=key, label=f"{name} · {where}", **base,
-                                       prompt_prefix="Same people, outfits and place as Picture 1, filmed as a live "
-                                                     "shot from that framing.",
-                                       hint="your server · keyframe as reference, with sound"))
-            out.append(CloudVideoModel(key=key + "_scene", label=f"{name} · scenes · {where}", **base,
-                                       scene_adapter="h3_ref", max_scene_s=15,
-                                       hint="your server · whole scene per clip, sheets as refs, spoken dialogue"))
+            if "omni" in mid.lower():  # FastH3 Omni serves Ref2VA only: the keyframe is a reference
+                out.append(CloudVideoModel(key=key, label=f"{name} · {where}", **base,
+                                           prompt_prefix="Same people, outfits and place as Picture 1, filmed as a "
+                                                         "live shot from that framing.",
+                                           hint="your server · keyframe as reference, with sound"))
+                out.append(CloudVideoModel(key=key + "_scene", label=f"{name} · scenes · {where}", **base,
+                                           scene_adapter="h3_ref", max_scene_s=15,
+                                           hint="your server · whole scene per clip, sheets as refs, spoken dialogue"))
+            else:  # base H3 as served here loads the FL2VA partition (fl2va/t2va): the keyframe is the first
+                # frame. The size must be sent: without it the server renders landscape (live test 2026-12-08).
+                first = {**base, "image_field": "input_reference",
+                         "extra": {"size": H3_SIZE, "extra_params": {"task": "fl2va"}}}
+                out.append(CloudVideoModel(key=key, label=f"{name} · {where}", **first,
+                                           hint="your server · starts on the keyframe, with sound"))
+                out.append(CloudVideoModel(key=key + "_scene", label=f"{name} · scenes · {where}", **first,
+                                           scene_adapter="h3_ref", max_scene_s=15,
+                                           hint="your server · whole scene per clip from its first keyframe, spoken dialogue"))
         else:  # other vLLM-Omni image-to-video models (Wan, LTX …): keyframe as the first frame
             out.append(CloudVideoModel(key=key, label=f"{name} · {where}", provider="server", endpoint=mid,
                                        servers=ids, image_field="input_reference", durations=list(range(2, 11)),

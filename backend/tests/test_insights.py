@@ -158,11 +158,13 @@ def test_inventory(client):
 def test_models_never_expose_key(client, monkeypatch):
     from app import settings_store
     monkeypatch.setattr(settings_store, "load", lambda: settings_store.Settings(
-        script_provider="openai", openai_api_key="sk-secretsecretsecret1234", openai_model="gpt-4o-mini"))
+        mode="server", openai_api_key="sk-secretsecretsecret1234",
+        servers=[{"id": "spark", "label": "Spark", "base_url": "http://h:1/v1", "api_key": "srv-secretsecret9999"}],
+        roles={"script": {"server": "spark", "model": "Qwen/Qwen3-32B"}}))
     m = client.get("/api/analytics/models")
-    assert "sk-secret" not in m.text
+    assert "sk-secret" not in m.text and "srv-secret" not in m.text
     d = m.json()
-    assert d["script"] == {"provider": "openai", "model": "gpt-4o-mini"}
+    assert d["script"] == {"provider": "Spark", "model": "Qwen/Qwen3-32B"}
     assert {v["key"] for v in d["video"]} >= {"wan5b", "wan14b", "ltx23"}
     assert {i["style"] for i in d["image"]} == {"realistic", "anime"} and "af_heart" in d["tts"]["voices"]
 

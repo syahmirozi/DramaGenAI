@@ -71,18 +71,22 @@ class VideoModeInfo(BaseModel):
 
 
 def video_modes(s: Optional[settings_store.Settings] = None) -> dict[str, VideoModeInfo]:
-    """Every selectable video mode: pan/zoom, local ComfyUI models, inference-server models, cloud models."""
+    """Every selectable video mode: pan/zoom, local ComfyUI models, inference-server models, cloud models.
+    Local models are only available in local mode and server models only in server mode."""
     s = s or settings_store.load()
+    local = s.mode == "local"
     out = {"kenburns": VideoModeInfo(key="kenburns", label="Pan/zoom", kind="pan", hint="fastest, no AI motion")}
     for m in VIDEO_MODELS.values():
-        out[m.key] = VideoModeInfo(key=m.key, label=m.label, kind="local", hint=LOCAL_HINTS.get(m.key, ""),
+        out[m.key] = VideoModeInfo(key=m.key, label=m.label, kind="local", available=local,
+                                   hint=LOCAL_HINTS.get(m.key, "") if local else "runs on this PC (local mode)",
                                    audio=m.key == "ltx23")
     for m in cloud_video.models(s).values():
         if m.provider == "server":
             pool = cloud_video.server_pool(m, s)
-            out[m.key] = VideoModeInfo(key=m.key, label=m.label, kind="server", provider="server", hint=m.hint,
-                                       available=bool(pool), servers=[x.label for x in pool], audio=m.audio,
-                                       scene=bool(m.scene_adapter))
+            out[m.key] = VideoModeInfo(key=m.key, label=m.label, kind="server", provider="server",
+                                       hint=m.hint if not local else "runs on your servers (server mode)",
+                                       available=bool(pool) and not local, servers=[x.label for x in pool],
+                                       audio=m.audio, scene=bool(m.scene_adapter))
             continue
         out[m.key] = VideoModeInfo(key=m.key, label=m.label, kind="cloud", provider=m.provider,
                                    hint=m.hint, usd_per_s=m.usd_per_s, available=bool(s.cloud_key(m.provider)),
@@ -136,6 +140,13 @@ async def generate_clips(project: Project, shot_ids: Optional[list[str]] = None,
     cloud = None if key in VIDEO_MODELS else cloud_video.models().get(key)
     if key not in VIDEO_MODELS and not cloud:
         raise ValueError(f"video mode {key!r} doesn't render clips")
+    mode = settings_store.load().mode
+    if mode == "server" and key in VIDEO_MODELS:
+        raise ValueError(f"{VIDEO_MODELS[key].label} runs on this PC, but the app is in server mode: "
+                         "pick a server video model for this episode")
+    if mode == "local" and cloud and cloud.provider == "server":
+        raise ValueError(f"{cloud.label} runs on your servers, but the app is in local mode: "
+                         "pick a local video model or restart in server mode")
     if cloud and cloud.scene_adapter:  # one clip per scene with references + spoken dialogue
         from . import scene_clips
         return await scene_clips.generate(project, cloud, shot_ids, progress=progress)

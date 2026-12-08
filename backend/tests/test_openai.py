@@ -23,31 +23,23 @@ def mock_openai(monkeypatch, handler):
                         lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
 
 
-def test_key_is_never_returned(monkeypatch):
+def test_saved_openai_key_is_kept_but_never_returned():
+    """The script writer follows the app's mode now; an old saved OpenAI key stays in settings.json."""
+    settings_store.save(settings_store.Settings(openai_api_key="sk-secret-abcd1234"))
     from app.main import app
     with TestClient(app) as c:
-        r = c.put("/api/settings", json={"openai_api_key": "sk-secret-abcd1234"})
-        assert r.status_code == 200
-        body = r.text
-        assert "sk-secret" not in body and r.json()["openai_key_hint"] == "…1234"
         assert "sk-secret" not in c.get("/api/settings").text
+        assert c.put("/api/settings", json={"lan_access": False}).status_code == 200
+    assert settings_store.load().openai_api_key == "sk-secret-abcd1234"
 
 
-def test_cannot_select_openai_without_key():
-    from app.main import app
-    with TestClient(app) as c:
-        assert c.put("/api/settings", json={"script_provider": "openai"}).status_code == 400
-
-
-def test_script_llm_selection(monkeypatch):
+def test_script_llm_follows_the_mode():
     assert isinstance(script.script_llm(), Ollama)
-    settings_store.update(settings_store.SettingsUpdate(openai_api_key="sk-x", script_provider="openai",
-                                                        openai_model="gpt-test"))
+    settings_store.save(settings_store.Settings(
+        mode="server", servers=[{"id": "s", "label": "S", "base_url": "http://h:1/v1"}],
+        roles={"script": {"server": "s", "model": "qwen"}}))
     llm = script.script_llm()
-    assert isinstance(llm, openai_client.OpenAIChat) and llm.model == "gpt-test"
-    monkeypatch.setenv("OPENAI_API_KEY", "sk-env")
-    settings_store.update(settings_store.SettingsUpdate(openai_api_key=""))
-    assert script.script_llm().api_key == "sk-env"
+    assert isinstance(llm, openai_client.OpenAIChat) and llm.model == "qwen" and llm.base_url == "http://h:1/v1"
 
 
 async def test_chat_json_structured_output_and_temperature_fallback(monkeypatch):

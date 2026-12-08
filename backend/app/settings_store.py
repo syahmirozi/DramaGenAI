@@ -1,12 +1,12 @@
-"""App-wide settings (which LLM writes scripts and checks keyframes, cloud keys, inference servers),
-stored in data/settings.json next to projects.
+"""App-wide settings, stored in data/settings.json next to projects.
+
+The app runs in one of two modes, chosen when it starts (runtime.py):
+- local:  everything on this PC: Ollama (scripts, tags, keyframe check), ComfyUI (sheets, keyframes,
+          plates, cover, video), Kokoro (voices). Ollama and ComfyUI run as child processes of the app.
+- server: everything on the user's inference servers (vLLM / vLLM-Omni, e.g. DGX Sparks): one
+          server + model per role (script, vision, image, tts); video models are switched on per server.
 
 Keys never leave the backend: the API only ever returns a masked hint.
-OPENAI_API_KEY in the environment is used when no key is saved.
-
-Inference servers are the user's own OpenAI-compatible endpoints (vLLM, vLLM-Omni, SGLang, LM Studio,
-llama.cpp …), e.g. DGX Sparks on the LAN. Each can write scripts (chat model), check keyframes (vision
-model) and render clips (video model on /v1/videos).
 """
 from __future__ import annotations
 
@@ -16,15 +16,17 @@ import re
 from typing import Literal, Optional
 from urllib.parse import urlparse
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from . import config
 from .schemas import CloudVideoModel
 
 SETTINGS_PATH = config.ROOT / "data" / "settings.json"
 
-Provider = Literal["ollama", "openai", "server"]
-QCProvider = Literal["ollama", "server"]
+Mode = Literal["local", "server"]
+Role = Literal["script", "vision", "image", "tts"]
+ROLES: tuple[Role, ...] = ("script", "vision", "image", "tts")
+ROLE_LABELS = {"script": "scripts + tags", "vision": "keyframe check", "image": "images", "tts": "voices"}
 CloudProvider = Literal["fal", "replicate"]
 CLOUD_ENV = {"fal": "FAL_KEY", "replicate": "REPLICATE_API_TOKEN"}  # used when no key is saved
 
@@ -37,26 +39,58 @@ class InferenceServer(BaseModel):
     models: list[str] = Field(default_factory=list)          # from the last connection test
     chat_models: list[str] = Field(default_factory=list)     # the ones that answered a chat request
     video_models: list[str] = Field(default_factory=list)    # enabled as video modes (cloud_video.server_models)
+    voices: list[str] = Field(default_factory=list)          # TTS voices the server lists (/audio/voices)
+
+
+class RoleRef(BaseModel):
+    server: str
+    model: str
+
+
+class Voices(BaseModel):
+    """Server TTS voices per gender; characters keep their Kokoro voice and map onto these by position."""
+    female: list[str] = Field(default_factory=list)
+    male: list[str] = Field(default_factory=list)
+    narrator: Optional[str] = None
+
+
+class LocalEngines(BaseModel):
+    """Where the local engines live (started by the app in local mode)."""
+    ollama_exe: str = str(config.OLLAMA_EXE)
+    comfy_dir: str = str(config.COMFY_DIR)
+    comfy_python: str = str(config.COMFY_PYTHON)
 
 
 class Settings(BaseModel):
-    script_provider: Provider = "ollama"
+    mode: Mode = "local"
+    ask_on_start: bool = True                # show the local/server choice every launch
+    lan_access: bool = True                  # serve the UI on the LAN too (phones); applied on restart
+    workspace: Optional[str] = None          # folder for series/episodes (default: projects/ next to the app)
+    roles: dict[str, RoleRef] = Field(default_factory=dict)
+    voices: Voices = Field(default_factory=Voices)
+    local: LocalEngines = Field(default_factory=LocalEngines)
+    servers: list[InferenceServer] = Field(default_factory=list)
+    # kept so a saved key isn't lost; the script writer follows the mode now
     openai_api_key: Optional[str] = None
     openai_model: str = "gpt-4o-mini"
-    openai_base_url: str = "https://api.openai.com/v1"  # any OpenAI-compatible endpoint works
-    script_server: Optional[str] = None    # script_provider "server": server id + model
-    script_model: Optional[str] = None
-    qc_provider: QCProvider = "ollama"     # keyframe check: local qwen2.5vl or a vision model on a server
-    qc_server: Optional[str] = None
-    qc_model: Optional[str] = None
-    servers: list[InferenceServer] = Field(default_factory=list)
+    openai_base_url: str = "https://api.openai.com/v1"
     fal_api_key: Optional[str] = None
     replicate_api_token: Optional[str] = None
     cloud_budget_usd: float = 5.0          # a cloud clips job whose estimate is above this won't start
     custom_video_models: list[CloudVideoModel] = Field(default_factory=list)
 
-    def effective_key(self) -> Optional[str]:
-        return self.openai_api_key or os.environ.get("OPENAI_API_KEY")
+    @model_validator(mode="before")
+    @classmethod
+    def _migrate(cls, d):
+        """Older settings picked a server per role (script_server/script_model, qc_server/qc_model)."""
+        if isinstance(d, dict) and "roles" not in d:
+            roles = {}
+            if d.get("script_server") and d.get("script_model"):
+                roles["script"] = {"server": d["script_server"], "model": d["script_model"]}
+            if d.get("qc_server") and d.get("qc_model"):
+                roles["vision"] = {"server": d["qc_server"], "model": d["qc_model"]}
+            d = {**d, "roles": roles}
+        return d
 
     def cloud_key(self, provider: CloudProvider) -> Optional[str]:
         saved = self.fal_api_key if provider == "fal" else self.replicate_api_token
@@ -64,6 +98,12 @@ class Settings(BaseModel):
 
     def server(self, sid: Optional[str]) -> Optional[InferenceServer]:
         return next((x for x in self.servers if x.id == sid), None)
+
+    def role(self, role: Role) -> Optional[tuple[InferenceServer, str]]:
+        """(server, model) for a role, if it is set and the server still exists."""
+        ref = self.roles.get(role)
+        srv = self.server(ref.server) if ref else None
+        return (srv, ref.model) if srv else None
 
 
 class CloudKeyPublic(BaseModel):
@@ -81,20 +121,18 @@ class ServerPublic(BaseModel):
     models: list[str]
     chat_models: list[str]
     video_models: list[str]
+    voices: list[str] = Field(default_factory=list)
 
 
 class SettingsPublic(BaseModel):
-    script_provider: Provider
-    openai_model: str
-    openai_base_url: str
-    openai_key_set: bool
-    openai_key_hint: Optional[str]
-    openai_key_from_env: bool
-    script_server: Optional[str] = None
-    script_model: Optional[str] = None
-    qc_provider: QCProvider = "ollama"
-    qc_server: Optional[str] = None
-    qc_model: Optional[str] = None
+    mode: Mode
+    ask_on_start: bool
+    lan_access: bool
+    workspace: Optional[str] = None
+    workspace_active: str = ""             # the folder in use now (a new workspace applies on restart)
+    roles: dict[str, RoleRef] = Field(default_factory=dict)
+    voices: Voices = Field(default_factory=Voices)
+    local: LocalEngines = Field(default_factory=LocalEngines)
     servers: list[ServerPublic] = Field(default_factory=list)
     cloud_keys: dict[str, CloudKeyPublic] = Field(default_factory=dict)
     cloud_budget_usd: float = 5.0
@@ -109,18 +147,17 @@ class ServerUpdate(BaseModel):
     models: Optional[list[str]] = None     # None keeps what the last test found
     chat_models: Optional[list[str]] = None
     video_models: Optional[list[str]] = None
+    voices: Optional[list[str]] = None
 
 
 class SettingsUpdate(BaseModel):
-    script_provider: Optional[Provider] = None
-    openai_api_key: Optional[str] = None   # "" clears the saved key
-    openai_model: Optional[str] = None
-    openai_base_url: Optional[str] = None
-    script_server: Optional[str] = None
-    script_model: Optional[str] = None
-    qc_provider: Optional[QCProvider] = None
-    qc_server: Optional[str] = None
-    qc_model: Optional[str] = None
+    mode: Optional[Mode] = None
+    ask_on_start: Optional[bool] = None
+    lan_access: Optional[bool] = None
+    workspace: Optional[str] = None        # "" = back to the default folder
+    roles: Optional[dict[Role, Optional[RoleRef]]] = None   # merged per role; null clears one
+    voices: Optional[Voices] = None
+    local: Optional[LocalEngines] = None
     servers: Optional[list[ServerUpdate]] = None  # replaces the whole list (order kept)
     fal_api_key: Optional[str] = None      # "" clears
     replicate_api_token: Optional[str] = None
@@ -165,75 +202,93 @@ def _merge_servers(old: list[InferenceServer], new: list[ServerUpdate]) -> list[
                 sid, n = f"{base}_{n}", n + 1
         prev = by_id.get(sid)
         key = (prev.api_key if prev else None) if u.api_key is None else (u.api_key.strip() or None)
-        keep = lambda field: getattr(u, field) if getattr(u, field) is not None else (getattr(prev, field) if prev else [])
+
+        def keep(field: str) -> list[str]:
+            v = getattr(u, field)
+            return v if v is not None else (getattr(prev, field) if prev else [])
+
         out.append(InferenceServer(id=sid, label=u.label.strip() or sid, base_url=normalize_url(u.base_url),
                                    api_key=key, models=keep("models"), chat_models=keep("chat_models"),
-                                   video_models=keep("video_models")))
+                                   video_models=keep("video_models"), voices=keep("voices")))
     if len({x.id for x in out}) != len(out):
         raise ValueError("two servers have the same id")
     return out
 
 
-def check(s: Settings) -> None:
-    """Raise ValueError when a selected provider can't work."""
-    if s.script_provider == "openai" and not s.effective_key():
-        raise ValueError("add an OpenAI API key before switching scripts to OpenAI")
-    for role, sid, model in (("scripts", s.script_server, s.script_model), ("the keyframe check", s.qc_server, s.qc_model)):
-        if (s.script_provider if role == "scripts" else s.qc_provider) != "server":
+def check(s: Settings, roles: Optional[set] = None) -> None:
+    """Raise ValueError when a role (default: every role) points at a server that doesn't serve its model."""
+    for role, ref in s.roles.items():
+        if roles is not None and role not in roles:
             continue
-        srv = s.server(sid)
-        if not (srv and model):
-            raise ValueError(f"pick an inference server and its model for {role}")
-        if srv.models and model not in srv.models:  # known model list (from the last test)
-            raise ValueError(f"{srv.label} doesn't serve {model!r}; test it again or pick another model")
+        srv = s.server(ref.server)
+        if not srv:
+            raise ValueError(f"the server for {ROLE_LABELS.get(role, role)} is not in the list")
+        if srv.models and ref.model not in srv.models:
+            raise ValueError(f"{srv.label} doesn't serve {ref.model!r}; test it again or pick another model")
+
+
+def server_issues(s: Settings) -> list[str]:
+    """What's missing before server mode can run every stage (empty = ready)."""
+    out = [f"choose a server model for {ROLE_LABELS[r]}" for r in ROLES if not s.role(r)]
+    for r in ROLES:  # a model the server stopped serving (seen at its last test)
+        if (got := s.role(r)) and got[0].models and got[1] not in got[0].models:
+            out.append(f"{got[0].label} no longer serves {got[1]!r} ({ROLE_LABELS[r]})")
+    if not any(x.video_models for x in s.servers):
+        out.append("switch on a video model on a server")
+    return out
 
 
 def update(u: SettingsUpdate) -> Settings:
     s = load()
-    data = u.model_dump(exclude_none=True, exclude={"servers"})
-    for k in ("openai_api_key", "fal_api_key", "replicate_api_token"):
+    data = u.model_dump(exclude_none=True, exclude={"servers", "roles", "voices", "local", "custom_video_models"})
+    for k in ("fal_api_key", "replicate_api_token"):
         if k in data:
             data[k] = data[k].strip() or None
     if u.custom_video_models is not None:  # keep them as models, not the dumped dicts
         data["custom_video_models"] = u.custom_video_models
-    if "openai_base_url" in data:
-        data["openai_base_url"] = data["openai_base_url"].strip().rstrip("/") or Settings().openai_base_url
+    if "workspace" in data:
+        ws = data["workspace"].strip().strip('"')
+        if ws and not os.path.isabs(ws):
+            raise ValueError(r"the workspace must be a full folder path, e.g. D:\DramaGen")
+        data["workspace"] = ws or None
+    if u.voices is not None:
+        data["voices"] = u.voices
+    if u.local is not None:
+        data["local"] = u.local
     if u.servers is not None:
         data["servers"] = _merge_servers(s.servers, u.servers)
     s = s.model_copy(update=data)
-    if u.servers is not None:  # a removed server can't stay selected: fall back to the local models
-        if s.script_provider == "server" and not s.server(s.script_server):
-            s.script_provider = "ollama"
-        if s.qc_provider == "server" and not s.server(s.qc_server):
-            s.qc_provider = "ollama"
-    check(s)
+    if u.roles is not None:
+        roles = dict(s.roles)
+        for role, ref in u.roles.items():
+            if ref is None:
+                roles.pop(role, None)
+            else:
+                roles[role] = ref
+        s.roles = roles
+    if u.servers is not None:  # a removed server can't stay assigned
+        s.roles = {r: ref for r, ref in s.roles.items() if s.server(ref.server)}
+    check(s, {r for r, ref in (u.roles or {}).items() if ref is not None})  # only what this update sets
     return save(s)
 
 
 def describe_llm(s: Settings, role: Literal["script", "qc"]) -> dict:
     """{provider, model} for display (Analytics, health); never includes a key."""
-    if role == "script":
-        if s.script_provider == "openai":
-            return {"provider": "openai", "model": s.openai_model}
-        if s.script_provider == "server" and (srv := s.server(s.script_server)):
-            return {"provider": srv.label, "model": s.script_model or ""}
-        return {"provider": "ollama", "model": config.SCRIPT_MODEL}
-    if s.qc_provider == "server" and (srv := s.server(s.qc_server)):
-        return {"provider": srv.label, "model": s.qc_model or ""}
-    return {"provider": "ollama", "model": config.VISION_MODEL}
+    r = s.role("script" if role == "script" else "vision") if s.mode == "server" else None
+    if r:
+        return {"provider": r[0].label, "model": r[1]}
+    return {"provider": "ollama", "model": config.SCRIPT_MODEL if role == "script" else config.VISION_MODEL}
 
 
 def public(s: Settings) -> SettingsPublic:
-    key = s.effective_key()
     return SettingsPublic(
-        script_provider=s.script_provider, openai_model=s.openai_model, openai_base_url=s.openai_base_url,
-        openai_key_set=bool(key), openai_key_hint=f"…{key[-4:]}" if key else None,
-        openai_key_from_env=bool(key) and not s.openai_api_key,
-        script_server=s.script_server, script_model=s.script_model,
-        qc_provider=s.qc_provider, qc_server=s.qc_server, qc_model=s.qc_model,
+        mode=s.mode, ask_on_start=s.ask_on_start, lan_access=s.lan_access, workspace=s.workspace,
+        workspace_active=str(config.PROJECTS_DIR), roles=s.roles, voices=s.voices,
+        local=s.local,
         servers=[ServerPublic(id=x.id, label=x.label, base_url=x.base_url, key_set=bool(x.api_key),
                               key_hint=f"…{x.api_key[-4:]}" if x.api_key else None, models=x.models,
-                              chat_models=x.chat_models, video_models=x.video_models) for x in s.servers],
+                              chat_models=x.chat_models, video_models=x.video_models, voices=x.voices)
+                 for x in s.servers],
         cloud_keys={p: _key_public(s.cloud_key(p), p == "fal" and bool(s.fal_api_key)
                                    or p == "replicate" and bool(s.replicate_api_token)) for p in CLOUD_ENV},
         cloud_budget_usd=s.cloud_budget_usd, custom_video_models=s.custom_video_models,

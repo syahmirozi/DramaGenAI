@@ -5,14 +5,21 @@ Status, roadmap and decisions: [docs/PROJECT_OVERVIEW.md](docs/PROJECT_OVERVIEW.
 
 ## What this is
 
-A **local AI short-drama generator**: premise → script → character portraits → keyframes → video clips → voices → a vertical 1080×1920 MP4 with subtitles. Everything runs on one Windows PC by default. Optional: ChatGPT (OpenAI API key) can write the scripts, and the user's own **inference servers** (2× DGX Spark with vLLM / vLLM-Omni on the LAN) can write scripts, check keyframes and render video. A web UI, built phone-first, is served on the LAN.
+An **AI short-drama generator** as a **desktop app** (Tauri): premise → script → character sheets → keyframes → video clips → voices → a vertical 1080×1920 MP4 with subtitles. At startup the user picks where **every** model runs:
+
+- **This PC (local):** Ollama (scripts, tags, keyframe check), ComfyUI (sheets, keyframes, plates, cover, video), Kokoro (voices). The app starts Ollama + ComfyUI as child processes and stops them when it closes. No Windows services any more.
+- **Inference server (server):** the user's vLLM / vLLM-Omni servers (2× DGX Spark on the LAN): one server + model per job (script, vision, image, tts) and video models switched on per server. Nothing heavy runs on the PC.
+
+The React UI is phone-first and can also be served on the LAN (Settings → "Open on phones").
 
 ```mermaid
 flowchart LR
+  APP[Tauri shell<br/>desktop/src-tauri] -->|starts python -m app.desktop| API
   UI[React UI<br/>frontend/dist] <-->|REST + WS /ws/jobs| API[FastAPI backend<br/>:8000]
+  API -->|local mode: child processes| OL
+  API -->|local mode: child processes| CU
   API --> OL[Ollama :11434<br/>qwen2.5:14b script, qwen2.5vl:7b QC]
-  API -.optional.-> OAI[OpenAI API<br/>script writer]
-  API -.optional.-> SRV[Inference servers<br/>vLLM / vLLM-Omni, e.g. DGX Spark<br/>chat, vision, /v1/videos]
+  API -.server mode.-> SRV[Inference servers<br/>vLLM / vLLM-Omni, e.g. DGX Spark<br/>chat, vision, /v1/images, /v1/audio/speech, /v1/videos]
   API -->|API-format workflows| CU[ComfyUI :8188<br/>SDXL, IPAdapter, Wan, LTX]
   API --> TTS[Kokoro TTS<br/>in-process, CPU]
   API --> FF[ffmpeg assembly]
@@ -71,10 +78,12 @@ backend/app/
   comfy_client.py    upload / run / download / free
   ollama_client.py   chat_json with JSON-schema output; free_comfy()
   openai_client.py   same interface over Chat Completions (structured output, images for vision); also inference servers
-  llm.py             which LLM does what (script writer, keyframe check) from Settings; free_local() unloads Ollama only if used
-  ollama_service.py  starts/stops the DramaGen-Ollama service (sc.exe) so it only runs while a setting uses it
+  llm.py             script writer + keyframe checker for the current mode; free_local() unloads Ollama (local mode only)
+  runtime.py         startup choice (local/server): starts/stops Ollama + ComfyUI as child processes, server checks
+  server_media.py    server mode images (/v1/images/generations, /v1/images/edits with references) and voices (/v1/audio/speech)
+  desktop.py         entry point the Tauri shell runs (python -m app.desktop): uvicorn on :8000 (LAN if enabled)
   cloud_video.py     fal.ai / Replicate image-to-video: catalogue, request mapping, queue polling, download
-  settings_store.py  data/settings.json (LLM providers, inference servers, OpenAI/fal/Replicate keys — never returned to clients)
+  settings_store.py  data/settings.json (mode, server roles + voices, servers, local engine paths, workspace, keys — never returned)
   deps.py            shared route helpers (load_project/load_series/ensure_idle)
   routes_series.py   /api/series… + /api/projects/{id}/sync-characters
   routes_insights.py /api/analytics/…, /api/system, /api/logs
@@ -93,9 +102,10 @@ frontend/src/        React + Vite + TS + Tailwind v4 + shadcn/ui
   components/ui/     shadcn components (after `npx shadcn add`, run `npm run ui:fix`)
   components/{series,episode,analytics,publish}/   page parts
   lib/               router.ts, jobs.tsx (live job context), utils.ts
-scripts/             model downloads, Windows service install, launchers, smoke tests
+scripts/             build_desktop.ps1 (build.cmd), model downloads, uninstall_services.ps1 (old services), smoke tests
+desktop/             Tauri v2 shell: src-tauri/ (Rust, starts the backend, stops it on close), splash/ (shown while it starts)
 docs/                guides (neowhite-hostname.md), PROJECT_OVERVIEW.md
-projects/            generated data — never commit, never bulk-delete
+projects/            generated data (default workspace; Settings → Workspace folder) — never commit, never bulk-delete
 logs/                service logs (Servy)
 ```
 
@@ -109,30 +119,31 @@ logs/                service logs (Servy)
 | Frontend | Node 22; `npm run build` → `frontend/dist` (served by the backend) |
 | ffmpeg | winget Gyan.FFmpeg (`assemble.find_tool` also checks the WinGet Links folder) |
 | Ollama models | `qwen2.5:14b-instruct-q4_K_M`, `qwen2.5vl:7b` in `C:\Users\User\.ollama\models` |
-| Services (Servy) | `DramaGen-API` (0.0.0.0:8000), `DramaGen-ComfyUI` (127.0.0.1:8188), `DramaGen-Ollama` (127.0.0.1:11434) — auto-start, logs in `logs/` |
+| Desktop app | Tauri shell starts the backend (`backend\.venv`, :8000); local mode starts Ollama (:11434) and ComfyUI (:8188) as children; logs in `logs/` (api, ollama, comfyui). Old Servy services: remove with `scripts\uninstall_services.ps1` (admin) |
+| Rust | rustup in `%USERPROFILE%\.cargo\bin` (MSVC toolchain) for the Tauri shell |
+| Inference servers | DGX Spark 1 `http://192.168.0.201:8000/v1` (vLLM-Omni 0.34; serves MiniMax-H3 as of 2026-12-08); second Spark: unknown |
 | LAN | `http://192.168.0.212:8000` (hostname plan: `neowhite`, see docs) |
 | HF downloads | use machine env `HF_TOKEN`; Xet disabled; DNS drops intermittently → script retries |
 
 ## Commands
 
 ```powershell
-# deploy everything (tests -> UI build -> swap dist -> restart API -> verify -> git tag); asks for UAC itself
-deploy.cmd                          # or: deploy.cmd -Message "what changed"  (commits first)
-deploy.cmd -CheckOnly               # CI only, no restart, no admin (safe for agents to run)
-deploy.cmd -Rollback                # previous UI build back (frontend\dist.prev)
-#  log: logs\deploy\deploy_<ts>.log, history: logs\deploy\history.log
+# build the desktop app (tests -> UI build -> Tauri installer in desktop\src-tauri\target\release\bundle\nsis)
+build.cmd
+build.cmd -CheckOnly                # tests + UI build + cargo check (safe for agents to run)
+#  log: logs\build\build_<ts>.log
+
+# run the app from source (Tauri dev window; starts the backend itself)
+cd desktop; npm install; npm run dev
 
 # tests (backend venv)
 cd backend; .venv\Scripts\python.exe -m pytest -q
 
-# build the UI after any frontend change (the service serves frontend/dist)
+# build the UI after any frontend change (the backend serves frontend/dist); restart the app after backend changes
 cd frontend; npm run build
 
-# restart after backend changes — needs an Administrator shell (or Servy Manager)
-Restart-Service DramaGen-API        # also: DramaGen-ComfyUI, DramaGen-Ollama
-
-# local Ollama off/on by hand (the API does it itself when Settings → Language models change); admin
-powershell -ExecutionPolicy Bypass -File scripts\set_ollama_service.ps1 -Mode Off   # or -Mode Auto
+# remove the old Windows services once (Administrator PowerShell)
+powershell -ExecutionPolicy Bypass -File scripts\uninstall_services.ps1
 
 # models
 D:\ComfyUI\venv\Scripts\python.exe scripts\download_models.py [wan14b] [ltx23] [ltx23hq]
@@ -150,9 +161,10 @@ UI dev with hot reload: `cd frontend; npm run dev` → http://localhost:5173 (pr
 ## Rules and gotchas
 
 - **The GPU is shared.** Free ComfyUI (`Comfy.free()` / `free_comfy()`) before Ollama calls, and unload Ollama (`llm.free_local()`) before ComfyUI work. Run one model family at a time. The job queue already has a single worker; keep it that way. LLMs and video on an inference server don't touch the local GPU: skip the freeing there (check `isinstance(llm, Ollama)`).
-- **Local Ollama may be stopped on purpose** when scripts and keyframe checks run on a server (`ollama_service`). Never call Ollama directly from a stage; go through `llm.script_llm()` / `llm.vision_llm()` / `llm.free_local()`.
+- **Every model follows the mode** (`settings_store.Settings.mode`, chosen at startup). Never call Ollama/ComfyUI/Kokoro or a server directly from a stage: go through `llm.script_llm()` / `llm.vision_llm()` / `llm.free_local()`, `server_media.image()` / `server_media.speech()`, and branch on `mode == "server"` for ComfyUI work. In server mode Ollama and ComfyUI are not running.
+- **Server mode images** use reference editing: people's sheet views and the location plate are uploaded as "Picture 1..N" and named that way in the prompt (`visuals.server_shot_prompt`, `sheets.server_view_prompt`).
 - **16 GB RAM:** keep big models at ≤Q4 GGUF and prefer GGUF text encoders. LTX-2.5 and MiniMax-H3 do not fit until RAM is ≥32 GB.
-- **Don't start manual uvicorn/ComfyUI/Ollama** on 8000/8188/11434; the Servy services own those ports. Restarting a service needs admin, so ask the user.
+- **Ports:** the app uses 8000 (API), 11434 (Ollama), 8188 (ComfyUI). In local mode it reuses an engine that already listens there and never stops one it didn't start. Don't start extra copies while the app runs.
 - **PowerShell 5.1:** don't use `$ErrorActionPreference="Stop"` around native exes that log to stderr (ComfyUI); `&&` isn't available.
 - **ComfyUI workflows** live in `workflows.py` as code, not JSON files. Check node input names with `GET http://127.0.0.1:8188/object_info/<Node>` before adding nodes. Wan needs 4k+1 frames, LTX 8k+1; sizes are multiples of 16 (Wan) / 32 (LTX; 64 with upscale).
 - **Data safety:** never delete projects, models or user-edited files. Generated assets use seed-suffixed names, so regenerating adds files and doesn't overwrite.

@@ -32,6 +32,16 @@ VISION_MODEL = os.environ.get("DRAMA_VISION_MODEL", "qwen2.5vl:7b")
 COMFY_URL = os.environ.get("COMFY_URL", "http://127.0.0.1:8188")
 COMFY_MODELS_DIR = Path(os.environ.get("COMFY_MODELS", r"D:\ComfyUI\models"))
 
+# Local engines the desktop app starts in local mode (runtime.py); paths are editable in Settings
+OLLAMA_EXE = Path(os.environ.get("OLLAMA_EXE", Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Ollama" / "ollama.exe"))
+COMFY_DIR = Path(os.environ.get("COMFY_DIR", r"D:\ComfyUI"))
+COMFY_PYTHON = Path(os.environ.get("COMFY_PYTHON", COMFY_DIR / "venv" / "Scripts" / "python.exe"))
+APP_PORT = int(os.environ.get("DRAMA_PORT", 8000))
+
+# Server mode images (vLLM-Omni /v1/images): WIDTHxHEIGHT per kind (multiples of 32)
+SERVER_SIZES = {"face": "1024x1024", "body": "768x1344", "keyframe": "768x1344", "plate": "768x1344",
+                "cover": "768x1344"}
+
 # Wan 2.2 clip settings (tuned for an RTX 3060 12 GB; see PLAN.md benchmarks)
 CLIP_W, CLIP_H = 480, 864
 CLIP_FPS = 24

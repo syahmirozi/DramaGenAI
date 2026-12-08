@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from "react";
-import { api, Health } from "@/api";
+import { api, Health, RuntimeStatus } from "@/api";
 import { AppDock } from "@/components/AppDock";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Toaster } from "@/components/ui/sonner";
@@ -10,12 +10,28 @@ import { refreshVideoModes, useVideoModes } from "@/lib/videoModes";
 import EpisodePage from "@/pages/EpisodePage";
 import SeriesPage from "@/pages/SeriesPage";
 import SettingsPage from "@/pages/SettingsPage";
+import StartupPage from "@/pages/StartupPage";
 
 // Recharts-heavy pages load on demand to keep the first load small on phones
 const AnalyticsPage = lazy(() => import("@/pages/AnalyticsPage"));
 const PublishPage = lazy(() => import("@/pages/PublishPage"));
 
 export default function App() {
+  // the desktop app asks where models run (this PC / your servers) before anything else
+  const [rt, setRt] = useState<RuntimeStatus | null>(null);
+  const [rtErr, setRtErr] = useState(false);
+  useEffect(() => { api.runtime().then(setRt).catch(() => setRtErr(true)); }, []);
+  if (!rt) {
+    return rtErr ? <div className="p-8 text-sm text-destructive">The backend isn't answering. Restart the app.</div>
+      : <div className="p-8"><Skeleton className="h-64 w-full" /></div>;
+  }
+  if (!rt.started) {
+    return <StartupPage initial={rt} onStarted={(r) => { setRt(r); refreshVideoModes(); }} />;
+  }
+  return <Main />;
+}
+
+function Main() {
   const route = useRoute();
   useVideoModes(); // loads the model list once; labels everywhere re-render when it arrives
   const [health, setHealth] = useState<Health | null>(null);

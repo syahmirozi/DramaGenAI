@@ -1,6 +1,5 @@
-"""Which LLM does what, from Settings: the script writer (also visual tags) and the keyframe checker.
-
-Local Ollama is the default for both; OpenAI and the user's inference servers (vLLM etc.) are options.
+"""Which LLM does what, from the app's mode (settings_store): the script writer (also visual tags) and the
+keyframe checker. Local mode = Ollama on this PC; server mode = the role's model on an inference server.
 """
 from __future__ import annotations
 
@@ -15,43 +14,40 @@ SERVER_TIMEOUT_S = 900  # a big model on a server can take minutes for a long sh
 LLM = Union[Ollama, OpenAIChat]
 
 
+class NotConfigured(ValueError):
+    pass
+
+
 def server_chat(srv: settings_store.InferenceServer, model: str) -> OpenAIChat:
     return OpenAIChat(srv.api_key, model, srv.base_url, timeout=SERVER_TIMEOUT_S, name=srv.label)
 
 
+def server_role(role: settings_store.Role, s: Optional[settings_store.Settings] = None):
+    """(server, model) for a role in server mode, or NotConfigured with what to do."""
+    s = s or settings_store.load()
+    r = s.role(role)
+    if not r:
+        raise NotConfigured(f"server mode: choose a server model for {settings_store.ROLE_LABELS[role]} (Settings)")
+    return r
+
+
 def script_llm(s: Optional[settings_store.Settings] = None) -> LLM:
     s = s or settings_store.load()
-    if s.script_provider == "openai":
-        key = s.effective_key()
-        if not key:
-            raise ValueError("OpenAI is selected for scripts but no API key is set (Settings)")
-        return OpenAIChat(key, s.openai_model, s.openai_base_url)
-    if s.script_provider == "server":
-        srv = s.server(s.script_server)
-        if not (srv and s.script_model):
-            raise ValueError("an inference server is selected for scripts but it or its model is missing (Settings)")
-        return server_chat(srv, s.script_model)
+    if s.mode == "server":
+        return server_chat(*server_role("script", s))
     return Ollama()
-
-
-def ollama_needed(s: settings_store.Settings) -> bool:
-    """Does any setting use the local Ollama? If not, its service can stay stopped (ollama_service)."""
-    return s.script_provider == "ollama" or s.qc_provider == "ollama"
-
-
-async def free_local(s: Optional[settings_store.Settings] = None) -> None:
-    """Before ComfyUI work: unload the Ollama models the settings use (nothing when Ollama isn't used)."""
-    s = s or settings_store.load()
-    if s.script_provider == "ollama":
-        await Ollama().unload()
-    if s.qc_provider == "ollama":
-        await Ollama(model=config.VISION_MODEL).unload()
 
 
 def vision_llm(s: Optional[settings_store.Settings] = None) -> LLM:
     s = s or settings_store.load()
-    if s.qc_provider == "server":
-        srv = s.server(s.qc_server)
-        if srv and s.qc_model:
-            return server_chat(srv, s.qc_model)
+    if s.mode == "server":
+        return server_chat(*server_role("vision", s))
     return Ollama(model=config.VISION_MODEL)
+
+
+async def free_local(s: Optional[settings_store.Settings] = None) -> None:
+    """Before ComfyUI work in local mode: unload the Ollama models (nothing to do in server mode)."""
+    s = s or settings_store.load()
+    if s.mode == "local":
+        await Ollama().unload()
+        await Ollama(model=config.VISION_MODEL).unload()

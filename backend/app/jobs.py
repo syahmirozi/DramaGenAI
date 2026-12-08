@@ -70,6 +70,10 @@ class JobManager:
         self._emit(job)
         return job
 
+    def active(self) -> bool:
+        """Anything queued or running (switching modes would pull the engines out from under it)."""
+        return any(j.status in ("queued", "running") for j in self.jobs.values())
+
     def active_for(self, project_id: str) -> Optional[Job]:
         return next((j for j in self.jobs.values()
                      if j.project_id == project_id and j.status in ("queued", "running")), None)

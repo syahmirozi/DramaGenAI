@@ -1,10 +1,10 @@
 # DramaGenAI — Project Overview
 
-*Last updated: 2026-12-07 (inference servers: vLLM on DGX Spark for scripts, keyframe checks and video). Keep this file current; detailed build history and benchmarks are in [PLAN.md](../PLAN.md).*
+*Last updated: 2026-12-08 (desktop app; every model runs either on this PC or on the inference servers, chosen at startup). Keep this file current; detailed build history and benchmarks are in [PLAN.md](../PLAN.md).*
 
 ## Goal
 
-Generate **vertical AI short dramas** (ReelShort/DramaBox style, 15–120 s, 9:16) **locally** on one Windows PC. The user types a premise on a phone or desktop, the app writes the script, generates consistent characters, keyframes, moving clips and voices, and delivers a finished MP4 with subtitles.
+Generate **vertical AI short dramas** (ReelShort/DramaBox style, 15–120 s, 9:16) with a **desktop app**. At startup the user picks where every model runs: **this PC** (Ollama, ComfyUI, Kokoro) or **the inference servers** (vLLM on 2× DGX Spark). The app writes the script, generates consistent characters, keyframes, moving clips and voices, and delivers a finished MP4 with subtitles; phones can open it on the LAN.
 
 ```mermaid
 flowchart TD
@@ -30,7 +30,8 @@ flowchart TD
 | 3 | Motion + voice | ✅ Done | 4 video modes; Kokoro TTS |
 | 4 | Assembly | ✅ Done | ffmpeg; ASS subtitles; optional music upload |
 | 5 | Web UI | ✅ Done | Phone-first, PWA manifest, live job progress, per-shot regenerate, Settings |
-| — | Deployment | ✅ Done | Servy services: API, ComfyUI, Ollama; LAN on :8000 |
+| — | Deployment | ♻️ Replaced | Servy services removed in favour of the desktop app (`scripts/uninstall_services.ps1` once) |
+| — | **Desktop app + local/server mode** | ✅ Built, server mode live-tested for video only | Tauri shell (`desktop/`), startup choice, child-process engines, every stage routed by mode (images/voices via vLLM-Omni), workspace folder setting. Needs image + TTS models deployed on a Spark to run server mode end to end |
 | — | Video model upgrade | ✅ Done | Wan 2.2 14B + LTX-2.3 HQ added; comparison page |
 | — | Series + episodes | ✅ Built (needs API restart) | Series bible, storyline, shared characters, cover; episodes in `projects/<sid>/episodes/epNN/` |
 | — | Analytics + Publish pages, shadcn UI | ✅ Built (needs UI build + API restart) | Dock: Series · Analytics · Publish · Settings |
@@ -39,16 +40,17 @@ flowchart TD
 | — | Video editor (Publish page) | ✅ Built (needs deploy) | Clips from the assembled cut: split/trim/reorder/duplicate, speed 0.25–2x, 8 filters, 7 transitions, freeze ending, text overlays, re-timed captions; render becomes the publish source |
 | — | Cloud scene mode | ✅ Built, **not live-tested** (user asked to wait) | `fal_kling3_scene`, `fal_seedance2_scene`: one clip per scene, sheets as refs, dialogue spoken with lip-sync |
 | — | Cloud video providers | ✅ Built (needs deploy) | fal.ai + Replicate; Seedance 2.0, Kling 3.0/2.5, Veo 3.1 Fast, Hailuo 02, custom models; keys + budget in Settings |
-| — | Inference servers (vLLM / DGX Spark) | ✅ Built (needs deploy) | Settings: add server + test; scripts and keyframe check on this PC (Ollama) or a server; Ollama service stopped when unused; server video models as modes (MiniMax H3 per shot + scenes), parallel across servers |
+| — | Inference servers (vLLM / DGX Spark) | ✅ Built | Add server + test (models, chat probe, voices); one model per job; video models as modes (MiniMax H3 first-frame per shot, FastH3 Omni reference, scenes), parallel across servers |
 | 6 | n8n automation | ⬜ Optional | Batch/scheduled generation, auto-posting |
 
 ## Current defaults
 
 | Setting | Value | Where |
 |---|---|---|
-| Script writer | Local Ollama `qwen2.5:14b-instruct-q4_K_M` (switchable to OpenAI or a chat model on an inference server) | Settings page / `data/settings.json` |
-| Keyframe check | Local Ollama `qwen2.5vl:7b` (switchable to a vision model on an inference server) | Settings page |
-| Local Ollama service | Runs only while scripts or the keyframe check use it | `ollama_service.py` |
+| Mode | Asked at every start (can be remembered); `local` = Ollama + ComfyUI + Kokoro, `server` = vLLM roles | Startup screen / Settings |
+| Server roles | script, vision, image, tts: one server + model each; voices mapped per gender | Settings → Server models |
+| Server image sizes | face 1024², body/keyframe/plate/cover 768×1344 | `config.SERVER_SIZES` |
+| Workspace | `projects/` next to the app (Settings → Workspace folder, applies on restart) | `settings.workspace` |
 | Image models | RealVisXL 5 (realistic), Animagine XL 4 (anime) | `workflows.STYLES` |
 | Video default for new projects | `wan5b` | `schemas.ProjectCreate.video_mode` |
 | Cloud video budget | $5 per clips job (estimate checked before the first request) | Settings page / `data/settings.json` |
@@ -66,7 +68,10 @@ flowchart TD
 | Video models | User picks per project; decides "best" from comparisons | User prefers quality over speed |
 | Video quality favourite | LTX-2.3 looks and sounds best to the user; now runs HQ (Q4 + x2 upscale, 576×1024) | Comparison 2026-10-18 |
 | ChatGPT | API key, not ChatGPT subscription; scripts only | Subscriptions don't include API access; encoders can't be swapped (see below) |
-| Hosting | Windows services via Servy; LAN only, no login | Phone testing on home Wi-Fi |
+| Hosting | Desktop app (Tauri) instead of Windows services; optional LAN access, no login | 2026-12-08 |
+| Desktop shell | Tauri v2; backend stays Python and runs as the shell's child | User choice 2026-12-08 |
+| Server images / voices | vLLM-Omni image model with reference editing; vLLM-Omni TTS | User choice 2026-12-08 |
+| One provider per session | Every model follows the startup choice; the OpenAI script writer was removed (a saved key is kept, unused) | 2026-12-08 |
 | Series | Every new drama is a series; older standalone dramas can be **copied** into a series as EP 1 ("Turn into series") | 2026-10-19 |
 | UI kit | shadcn/ui + Tailwind; old hand-rolled UI files deleted; chart palette validated for dark mode + colour-blind readers | 2026-10-19 |
 | Version control | Local git repo (no remote); `projects/`, `data/`, `logs/`, build output ignored | 2026-10-19 |
@@ -82,7 +87,8 @@ flowchart TD
 - Should **LTX-2.3 HQ** become the default video mode for new projects (instead of `wan5b`)?
 - Hostname `neowhite`: the user follows `docs/neowhite-hostname.md` (router reservation + rename + router DNS); the firewall rule for port 8000 is still needed.
 - RAM upgrade (2×8 GB → 32 GB, or 64 GB) decides when to try LTX-2.5 locally (MiniMax-H3 now runs on the DGX Spark).
-- The second DGX Spark: its URL, and what it serves (a chat/vision model for scripts + QC, or a second H3 for parallel clips)?
+- The second DGX Spark: its URL, and what it serves. Server mode needs a chat model, a vision model, an image model (e.g. Qwen-Image-Edit / FLUX.2) and a TTS model (e.g. Qwen3-TTS) besides H3.
+- Cloud video (fal/Replicate) is still selectable per episode in both modes: keep, or hide it too?
 - Compare the H3 modes (per shot vs scenes) against LTX-2.3 HQ on the same episode.
 
 ## Roadmap / backlog

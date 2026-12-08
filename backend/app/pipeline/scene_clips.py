@@ -147,6 +147,20 @@ async def build_request(c: httpx.AsyncClient, key: str, m: CloudVideoModel, proj
             data["elements"] = elements
         return data, total
 
+    if m.scene_adapter == "h3_ref" and m.extra.get("extra_params", {}).get("task") == "fl2va":
+        # base H3 with only its FL2VA partition: the chunk's first keyframe is the first frame, no other refs
+        if not start:
+            raise ValueError(f"{shots[0].id} has no keyframe; {m.label} starts each scene clip from it")
+        lines, t = [style, f"Setting: {scene.location}, {scene.time_of_day}, {scene.mood} mood."], 0
+        for i, (sh, d) in enumerate(zip(shots, durs), 1):
+            lines.append(f"Shot {i} ({t}-{t + d}s), hard cut: {shot_text(sh, chars, {})}")
+            t += d
+        data = {"prompt": " ".join(lines), (m.duration_field or "duration"): str(total), **m.extra,
+                m.image_field: await url(start)}
+        if m.seed_field and seed is not None:
+            data[m.seed_field] = seed % 2**31
+        return data, total
+
     # seedance2_ref / h3_ref: everything is a numbered reference image (@Image1 / Picture 1)
     h3 = m.scene_adapter == "h3_ref"
     ref = (lambda n: f"Picture {n}") if h3 else (lambda n: f"@Image{n}")

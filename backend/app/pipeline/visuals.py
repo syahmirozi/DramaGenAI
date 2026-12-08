@@ -13,7 +13,7 @@ import httpx
 import numpy as np
 from pydantic import BaseModel, Field
 
-from .. import config, llm as llm_choice, metrics, storage, workflows
+from .. import config, llm as llm_choice, metrics, server_media, settings_store, storage, workflows
 from ..comfy_client import Comfy
 from ..ollama_client import LLMError, Ollama
 from ..schemas import Character, Project, Scene, Shot
@@ -220,10 +220,71 @@ def _refs_for(chars: dict[str, Character], shot: Shot, scene: Scene, refs: dict,
     return faces, bodies, regions
 
 
+def server_shot_prompt(shot: Shot, scene: Scene, chars: dict[str, Character], style: str,
+                       pics: dict[str, int], plate_pic: Optional[int]) -> str:
+    """Keyframe prompt for a reference-editing model: people and place are "Picture n" references."""
+    from .sheets import style_phrase
+    present = [chars[i] for i in shot.characters if i in chars][:3]
+    names = {c.id: (f"the {age_noun(c)} from Picture {pics[c.id]}" if c.id in pics else f"the {age_noun(c)}")
+             for c in chars.values()}
+    visual = shot.visual
+    for c in chars.values():
+        for name in {c.name, c.name.split()[0], c.id}:
+            visual = re.sub(rf"\b{re.escape(name)}\b('s)?", lambda m, r=names[c.id]: r + (m.group(1) or ""), visual)
+    parts = [style_phrase(style), f"One vertical 9:16 film frame, {shot.shot_type}", visual]
+    spots = {2: [" on the left", " on the right"], 3: [" on the left", " in the center", " on the right"]}
+    for i, c in enumerate(present):
+        parts.append(f"{names[c.id]}{spots.get(len(present), [''])[i] if len(present) > 1 else ''}, "
+                     f"wearing {c.wardrobe}")
+    where = f"{scene.location}, as in Picture {plate_pic}" if plate_pic else scene.location
+    parts.append(f"Setting: {where}, {scene.time_of_day}, {scene.mood} mood")
+    if pics:
+        parts.append("Keep every person's face, hair, skin tone and outfit exactly as in their picture")
+    if not present:
+        parts.append("No people in the frame")
+    parts.append("A single frame, no panels, no split screen, no text")
+    return ". ".join(p.strip().rstrip(".") for p in parts if p) + "."
+
+
+async def _render_server_keyframe(project: Project, shot: Shot, scene: Scene, chars, rnd: int) -> tuple:
+    """Server mode keyframe: each person's sheet front view and the location plate as references."""
+    from . import sheets
+    pdir = storage.project_dir(project.id)
+    refs, pics = [], {}
+    for cid in [c for c in shot.characters if c in chars][:3]:
+        look = sheets.look_of(chars[cid], scene.looks.get(cid))
+        rel = look.sheet.get("front") or look.sheet.get("face") or (chars[cid].portrait if look.id == sheets.DEFAULT else None)
+        if rel and (pdir / rel).is_file():
+            refs.append(pdir / rel)
+            pics[cid] = len(refs)
+    plate_pic = None
+    if project.series_id and scene.location_id:
+        loc = next((x for x in storage.load_series(project.series_id).locations if x.id == scene.location_id), None)
+        plate = storage.series_dir(project.series_id) / loc.plate if loc and loc.plate else None
+        if plate and plate.is_file():
+            refs.append(plate)
+            plate_pic = len(refs)
+    prompt = server_shot_prompt(shot, scene, chars, project.style, pics, plate_pic)
+    for attempt in range(1 + config.PANEL_RETRIES):
+        seed = new_seed()
+        rel = f"keyframes/{shot.id}_{seed}.png"
+        with metrics.timed("keyframes", project.id, model=server_media.image_model(), item=shot.id, round=rnd,
+                           seed=seed, refs=len(refs)) as m:
+            await server_media.image(prompt, pdir / rel, refs=refs, seed=seed, size=config.SERVER_SIZES["keyframe"])
+            problem = is_collage(pdir / rel)
+            if problem:
+                m["collage"] = True
+        if not problem:
+            break
+    return rel, seed, problem
+
+
 async def _render_keyframe(project: Project, shot: Shot, scene: Scene, chars, comfy: Comfy, refs: dict,
                            rnd: int = 0, location_tags: Optional[dict] = None) -> tuple:
     """Render one keyframe; collages (stacked panels) are re-rolled right away, up to PANEL_RETRIES.
     Returns (rel, seed, problem); problem is set if the last try is still a collage."""
+    if settings_store.load().mode == "server":
+        return await _render_server_keyframe(project, shot, scene, chars, rnd)
     faces, bodies, regions = _refs_for(chars, shot, scene, refs, project.style)
     prompt = shot_prompt(shot, scene, chars, project.style, lean=True,
                          location_tags=(location_tags or {}).get(scene.location_id, ""))
@@ -266,7 +327,8 @@ async def generate_keyframes(project: Project, shot_ids: Optional[list[str]] = N
         await sheets.generate_sheets(project, sorted(looks_used), only_missing=True, comfy=comfy,
                                      progress=lambda m, p: progress(m, 0.1 * p))
     refs = {}
-    for cid, lid in looks_used:
+    server = settings_store.load().mode == "server"  # references go with each request instead of to ComfyUI
+    for cid, lid in ([] if server else looks_used):
         look = sheets.look_of(chars[cid], lid)
         face = look.sheet.get("face") or (chars[cid].portrait if look.id == sheets.DEFAULT else None)
         for view, rel in (("face", face), ("front", look.sheet.get("front"))):
