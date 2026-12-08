@@ -14,6 +14,7 @@ from typing import Awaitable, Callable, Optional, TypeVar
 from pydantic import BaseModel
 
 from .. import config, llm as llm_choice, metrics, prompts
+from ..claude_client import ClaudeCli
 from ..ollama_client import LLMError, Ollama, free_comfy
 from ..openai_client import OpenAIChat
 from ..schemas import (Character, Line, OutlineDraft, Project, Scene, Shot,
@@ -189,9 +190,11 @@ def fit_to_target(story: Story, target_seconds: float) -> Story:
 # ---------- entry points ----------
 
 def llm_name(llm) -> str:
-    """'<provider>:<model>' for metrics (provider = ollama, openai or the inference server's name)."""
+    """'<provider>:<model>' for metrics (provider = ollama, claude, openai or the inference server's name)."""
     prov = "ollama"
-    if isinstance(llm, OpenAIChat):
+    if isinstance(llm, ClaudeCli):
+        prov = "claude"
+    elif isinstance(llm, OpenAIChat):
         prov = "openai" if llm.name == "OpenAI" else llm.name
     return f"{prov}:{getattr(llm, 'model', 'unknown')}"
 

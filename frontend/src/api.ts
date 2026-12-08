@@ -139,8 +139,15 @@ export interface ServerUpdate {
   id?: string; label: string; base_url: string; api_key?: string;
   models?: string[]; chat_models?: string[]; video_models?: string[]; voices?: string[];
 }
-/** Where every model runs, chosen at startup: this PC (Ollama + ComfyUI + Kokoro) or your servers. */
-export type Mode = "local" | "server";
+/** Where every model runs, chosen at startup: this PC (Ollama + ComfyUI + Kokoro), Claude + this PC
+ *  (Claude Code CLI for text and the keyframe check, ComfyUI + Kokoro for media) or your servers. */
+export type Mode = "local" | "server" | "claude";
+export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
+/** Claude mode: CLI path (null = found on PATH) and models (aliases like "sonnet" / "opus" or full ids). */
+export interface ClaudeCode { exe?: string | null; model: string; vision_model: string; effort?: Effort | null }
+export interface ClaudeStatus { found: boolean; logged_in: boolean; method?: string | null; version?: string | null; error?: string | null }
+/** POST /api/settings/claude/test: CLI status + per model null (answered) or the error. */
+export interface ClaudeTest extends ClaudeStatus { models: Record<string, string | null> }
 export type Role = "script" | "vision" | "image" | "tts";
 export const ROLES: { key: Role; label: string; hint: string }[] = [
   { key: "script", label: "Scripts + tags", hint: "chat model" },
@@ -155,13 +162,13 @@ export interface LocalEngines { ollama_exe: string; comfy_dir: string; comfy_pyt
 export interface Settings {
   mode: Mode; ask_on_start: boolean; lan_access: boolean;
   workspace?: string | null; workspace_active: string;   // projects folder (saved / in use now)
-  roles: Partial<Record<Role, RoleRef>>; voices: Voices; local: LocalEngines;
+  roles: Partial<Record<Role, RoleRef>>; voices: Voices; local: LocalEngines; claude: ClaudeCode;
   servers: InferenceServer[];
   cloud_keys: Record<CloudProvider, { set: boolean; hint?: string | null; from_env: boolean }>;
   cloud_budget_usd: number;
   custom_video_models: CloudVideoModel[];
 }
-export type SettingsUpdate = Partial<Pick<Settings, "ask_on_start" | "lan_access" | "voices" | "local"
+export type SettingsUpdate = Partial<Pick<Settings, "ask_on_start" | "lan_access" | "voices" | "local" | "claude"
   | "cloud_budget_usd" | "custom_video_models">> & {
   roles?: Partial<Record<Role, RoleRef | null>>; workspace?: string;
   fal_api_key?: string; replicate_api_token?: string; servers?: ServerUpdate[];
@@ -169,12 +176,14 @@ export type SettingsUpdate = Partial<Pick<Settings, "ask_on_start" | "lan_access
 export interface Health {
   mode?: Mode; started?: boolean; ollama: boolean; comfyui: boolean;
   servers?: Record<string, boolean>;   // inference server id -> answers /models
+  claude?: boolean;                    // Claude mode: the CLI is logged in
 }
 export interface EngineStatus { name: string; state: "stopped" | "starting" | "running" | "external" | "failed"; pid?: number | null; error?: string | null }
 /** GET /api/runtime: the chosen mode, local engines and what still blocks it. */
 export interface RuntimeStatus {
   mode: Mode; started: boolean; ask_on_start: boolean; engines: EngineStatus[];
   servers: Record<string, boolean>; issues: string[];
+  claude?: ClaudeStatus | null;        // Claude mode only
 }
 export interface ServerTest { ok: boolean; models: { id: string; chat: boolean }[]; voices: string[]; settings: Settings }
 
@@ -291,6 +300,7 @@ export const api = {
   settings_put: (data: SettingsUpdate) => req<Settings>("PUT", "/api/settings", data),
   videoModels: () => req<VideoModeInfo[]>("GET", "/api/video-models"),
   testServer: (id: string) => req<ServerTest>("POST", `/api/settings/servers/${encodeURIComponent(id)}/test`),
+  testClaude: () => req<ClaudeTest>("POST", "/api/settings/claude/test"),
   runtime: () => req<RuntimeStatus>("GET", "/api/runtime"),
   runtimeStart: (mode: Mode, ask_on_start?: boolean) => req<RuntimeStatus>("POST", "/api/runtime/start", { mode, ask_on_start }),
 

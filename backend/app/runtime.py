@@ -1,7 +1,9 @@
-"""The app's runtime: local (engines on this PC) or server (the user's inference servers), chosen at startup.
+"""The app's runtime, chosen at startup: local (engines on this PC), server (the user's inference servers)
+or Claude (Claude Code CLI for text + the keyframe check, ComfyUI + Kokoro on this PC).
 
 Local mode starts Ollama and ComfyUI as child processes of the app (no Windows services); an engine that
-is already listening on its port is used as is and left running. Server mode starts nothing locally,
+is already listening on its port is used as is and left running. Claude mode starts only ComfyUI and
+checks that the CLI is installed and logged in. Server mode starts nothing locally,
 stops engines the app started, and checks that every role's server answers. Stopping the app
 (desktop window closed -> POST /api/runtime/shutdown, or the API exiting) stops the children.
 """
@@ -19,7 +21,7 @@ from typing import Optional
 import httpx
 from pydantic import BaseModel, Field
 
-from . import config, settings_store
+from . import claude_client, config, settings_store
 
 log = logging.getLogger(__name__)
 
@@ -40,6 +42,7 @@ class RuntimeStatus(BaseModel):
     engines: list[EngineStatus] = Field(default_factory=list)
     servers: dict[str, bool] = Field(default_factory=dict)   # server id -> answers /models
     issues: list[str] = Field(default_factory=list)          # what blocks the chosen mode
+    claude: Optional[dict] = None     # Claude mode: CLI {found, logged_in, method, version, error}
 
 
 def _engine_url(name: str) -> str:
@@ -72,6 +75,7 @@ class Runtime:
         self.started = False
         self.procs: dict[str, subprocess.Popen] = {}
         self.engines: dict[str, EngineStatus] = {n: EngineStatus(name=n) for n in ("ollama", "comfyui")}
+        self.claude: Optional[dict] = None   # last CLI check (refreshed on start / check_claude)
         self._lock = asyncio.Lock()
 
     # ---------- local engines ----------
@@ -116,15 +120,22 @@ class Runtime:
             await asyncio.sleep(1)
         st.state, st.error = "failed", f"didn't answer within {START_TIMEOUT_S[name]}s; see logs/{name}.log"
 
-    def stop_engines(self) -> None:
-        """Stop the engines this app started (external ones keep running)."""
+    def stop_engines(self, names: Optional[set[str]] = None) -> None:
+        """Stop the engines this app started (external ones keep running); `names` = only those."""
         for name, p in list(self.procs.items()):
+            if names is not None and name not in names:
+                continue
             _kill_tree(p)
             log.info("%s stopped", name)
             self.procs.pop(name, None)
-        for st in self.engines.values():
-            if st.state != "external":
+        for name, st in self.engines.items():
+            if (names is None or name in names) and st.state != "external":
                 st.state, st.pid = "stopped", None
+
+    async def check_claude(self, s: Optional[settings_store.Settings] = None) -> dict:
+        s = s or settings_store.load()
+        self.claude = await claude_client.status(s.claude.exe)
+        return self.claude
 
     # ---------- modes ----------
 
@@ -134,6 +145,9 @@ class Runtime:
             s = settings_store.update(upd)
             if mode == "local":
                 await asyncio.gather(*(self._start_engine(n, s) for n in self.engines))
+            elif mode == "claude":  # Claude writes; ComfyUI renders. Ollama would only hold RAM
+                self.stop_engines({"ollama"})
+                await asyncio.gather(self._start_engine("comfyui", s), self.check_claude(s))
             else:
                 self.stop_engines()  # nothing idles on this PC in server mode
             self.started = True
@@ -154,14 +168,19 @@ class Runtime:
             used = {ref.server for ref in s.roles.values()} | {x.id for x in s.servers if x.video_models}
             issues += [f"{x.label} doesn't answer" for x in s.servers if x.id in used and not servers.get(x.id)]
         elif self.started:
-            issues = [f"{e.name}: {e.error}" for e in self.engines.values() if e.state == "failed" and e.error]
+            used = {"comfyui"} if s.mode == "claude" else set(self.engines)
+            issues = [f"{e.name}: {e.error}" for e in self.engines.values()
+                      if e.name in used and e.state == "failed" and e.error]
+            if s.mode == "claude" and self.claude and self.claude.get("error"):
+                issues.append(f"Claude Code: {self.claude['error']}")
         return RuntimeStatus(mode=s.mode, started=self.started, ask_on_start=s.ask_on_start,
-                             engines=list(self.engines.values()), servers=servers, issues=issues)
+                             engines=list(self.engines.values()), servers=servers, issues=issues,
+                             claude=self.claude if s.mode == "claude" else None)
 
     def require_started(self) -> None:
         """Jobs need a chosen mode (the desktop app asks at startup)."""
         if not self.started:
-            raise RuntimeError("choose where models run first (This PC or your servers)")
+            raise RuntimeError("choose where models run first (This PC, Claude + this PC, or your servers)")
 
 
 runtime = Runtime()

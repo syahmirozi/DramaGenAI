@@ -279,6 +279,17 @@ The user has two DGX Sparks running vLLM / vLLM-Omni on the LAN (first one: `htt
 - Removed: the OpenAI script writer (saved key kept), `ollama_service.py`, Servy install/deploy scripts. `scripts/uninstall_services.ps1` removes the old services and no longer restores the Ollama tray app.
 - Live on the Spark (now serving base `MiniMaxAI/MiniMax-H3`): image and speech endpoints return clear errors ("does not support image generation" / "Speech API") until those models are deployed. Base H3 per-shot uses `fl2va` (keyframe = first frame); a 4 s fl2va job ran far longer than FastH3 (50 steps vs 8), see below.
 
+## 7l. Claude + this PC: a third mode (2026-12-08)
+
+- **Mode `claude`** (`settings_store.Mode`): the Claude Code CLI writes scripts, series bibles, episode scripts and visual tags, and runs the keyframe check; ComfyUI (SDXL sheets/keyframes/plates/cover, Wan 2.2 5B/14B, LTX-2.3) and Kokoro stay on this PC. `runtime.start("claude")` starts only ComfyUI, stops an Ollama the app started, and checks `claude --version` + `claude auth status`.
+- **`claude_client.ClaudeCli`**: one `claude -p` per request, `--input-format/--output-format stream-json --verbose`, `--json-schema` (answer read from `structured_output`), `--tools ""`, `--setting-sources ""`, `--no-session-persistence`, cwd `data/claude_cwd` (no CLAUDE.md), `CLAUDECODE` env stripped. QC images go in as base64 image blocks. Run in a thread (`subprocess.run`), so it works on any event loop.
+- `settings_store.on_pc(mode)` replaces `mode == "local"` for "media on this PC" (video modes, the server-model guard). Settings → Claude Code: script model, keyframe-check model, effort, CLI path, **Test** (status + one tiny request per model).
+
+| Live test (Sonnet, subscription login) | Result |
+|---|---|
+| Script, 45 s target (outline + shot list) | 29 s, 13 shots, both passes valid on the first try, ~$0.06 list price |
+| Keyframe check, frame + 2 reference sheets | 7 s, flagged an off-model outfit, ~$0.03 list price |
+
 ## 8. Decisions
 
 | Topic | Decision |

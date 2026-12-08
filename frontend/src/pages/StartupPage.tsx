@@ -1,9 +1,11 @@
-// First screen of the desktop app: run every model on this PC (Ollama + ComfyUI + Kokoro) or on your
-// inference servers (vLLM). Server mode needs a model per job; they can be set up right here.
+// First screen of the desktop app: run every model on this PC (Ollama + ComfyUI + Kokoro), use Claude Code
+// for the writing with ComfyUI + Kokoro on this PC, or run on your inference servers (vLLM). Server and
+// Claude mode can be set up right here.
 import { useEffect, useState } from "react";
-import { Cpu, LoaderCircle, Play, Server, TriangleAlert } from "lucide-react";
+import { Cpu, LoaderCircle, Play, Server, Sparkles, TriangleAlert } from "lucide-react";
 import { api, Mode, RuntimeStatus, Settings } from "@/api";
 import { errText } from "@/components/series/shared";
+import { ClaudeCard } from "@/components/settings/ClaudeCard";
 import { InferenceServersCard } from "@/components/settings/InferenceServersCard";
 import { RolesCard } from "@/components/settings/RolesCard";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -34,7 +36,9 @@ export default function StartupPage({ initial, onStarted }: { initial: RuntimeSt
       if (r.issues.length) setErr(r.issues.join(" · ")); else onStarted(r);
     } catch (e) { setErr(errText(e)); } finally { setBusy(false); }
   };
-  const blocking = mode === "server" ? rt.mode === "server" ? rt.issues : [] : [];
+  const blocking = mode !== "local" && rt.mode === mode ? rt.issues : [];
+  const startLabel = { local: "Starting Ollama and ComfyUI…", claude: "Starting ComfyUI, checking Claude Code…", server: "Checking servers…" }[mode];
+  const target = { local: "this PC", claude: "Claude + this PC", server: "the server" }[mode];
 
   return (
     <div className="mx-auto grid max-w-2xl gap-4 px-4 py-8">
@@ -43,12 +47,24 @@ export default function StartupPage({ initial, onStarted }: { initial: RuntimeSt
         <p className="text-sm text-muted-foreground">Where should every model run this session: scripts, characters, keyframes, voices and video?</p>
       </div>
 
-      <RadioGroup value={mode} onValueChange={(v) => setMode(v as Mode)} className="grid gap-3 sm:grid-cols-2" disabled={busy}>
+      <RadioGroup value={mode} onValueChange={(v) => setMode(v as Mode)} className="grid gap-3 sm:grid-cols-3" disabled={busy}>
         <Choice value="local" icon={Cpu} title="This PC"
           sub="Ollama, ComfyUI and Kokoro on the RTX 3060. The app starts them now and stops them when it closes." />
+        <Choice value="claude" icon={Sparkles} title="Claude + this PC"
+          sub="Claude Code writes scripts and checks keyframes; ComfyUI and Kokoro make images, video and voices here. No Ollama." />
         <Choice value="server" icon={Server} title="Inference server"
           sub="Every model on your vLLM servers (DGX Spark). Nothing heavy runs on this PC." />
       </RadioGroup>
+
+      {mode === "claude" && (s ? (
+        <Card className="gap-4 py-4">
+          <CardHeader className="px-4">
+            <CardTitle className="text-base">Claude Code</CardTitle>
+            <CardDescription>Uses the Claude login on this PC (run <code>claude</code> once and sign in). Video models: Wan 2.2 and LTX-2.3 on this PC.</CardDescription>
+          </CardHeader>
+          <CardContent className="px-4"><ClaudeCard s={s} onSaved={saved} /></CardContent>
+        </Card>
+      ) : <Skeleton className="h-48 w-full rounded-xl" />)}
 
       {mode === "server" && (s ? (
         <>
@@ -74,7 +90,7 @@ export default function StartupPage({ initial, onStarted }: { initial: RuntimeSt
 
       <Button size="lg" onClick={start} disabled={busy}>
         {busy ? <LoaderCircle className="animate-spin" /> : <Play />}
-        {busy ? (mode === "local" ? "Starting Ollama and ComfyUI…" : "Checking servers…") : `Start on ${mode === "local" ? "this PC" : "the server"}`}
+        {busy ? startLabel : `Start on ${target}`}
       </Button>
       {err && rt.started && (
         <Button variant="ghost" onClick={() => onStarted(rt)}>Continue anyway</Button>

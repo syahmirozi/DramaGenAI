@@ -1,6 +1,6 @@
 # DramaGenAI — Project Overview
 
-*Last updated: 2026-12-08 (desktop app; every model runs either on this PC or on the inference servers, chosen at startup). Keep this file current; detailed build history and benchmarks are in [PLAN.md](../PLAN.md).*
+*Last updated: 2026-12-08 (desktop app; every model runs on this PC, with Claude Code for text + this PC, or on the inference servers, chosen at startup). Keep this file current; detailed build history and benchmarks are in [PLAN.md](../PLAN.md).*
 
 ## Goal
 
@@ -32,6 +32,7 @@ flowchart TD
 | 5 | Web UI | ✅ Done | Phone-first, PWA manifest, live job progress, per-shot regenerate, Settings |
 | — | Deployment | ♻️ Replaced | Servy services removed in favour of the desktop app (`scripts/uninstall_services.ps1` once) |
 | — | **Desktop app + local/server mode** | ✅ Built, server mode live-tested for video only | Tauri shell (`desktop/`), startup choice, child-process engines, every stage routed by mode (images/voices via vLLM-Omni), workspace folder setting. Needs image + TTS models deployed on a Spark to run server mode end to end |
+| — | **Claude + this PC mode** | ✅ Built, live-tested for script + keyframe check | Claude Code CLI writes scripts/series/tags and checks keyframes; ComfyUI (SDXL, Wan 2.2, LTX-2.3) + Kokoro on this PC, no Ollama. Models and effort in Settings |
 | — | Video model upgrade | ✅ Done | Wan 2.2 14B + LTX-2.3 HQ added; comparison page |
 | — | Series + episodes | ✅ Built (needs API restart) | Series bible, storyline, shared characters, cover; episodes in `projects/<sid>/episodes/epNN/` |
 | — | Analytics + Publish pages, shadcn UI | ✅ Built (needs UI build + API restart) | Dock: Series · Analytics · Publish · Settings |
@@ -47,7 +48,8 @@ flowchart TD
 
 | Setting | Value | Where |
 |---|---|---|
-| Mode | Asked at every start (can be remembered); `local` = Ollama + ComfyUI + Kokoro, `server` = vLLM roles | Startup screen / Settings |
+| Mode | Asked at every start (can be remembered); `local` = Ollama + ComfyUI + Kokoro, `claude` = Claude Code CLI for text + QC with ComfyUI + Kokoro, `server` = vLLM roles | Startup screen / Settings |
+| Claude mode models | `sonnet` for scripts and keyframe check, CLI default effort | Settings → Claude Code |
 | Server roles | script, vision, image, tts: one server + model each; voices mapped per gender | Settings → Server models |
 | Server image sizes | face 1024², body/keyframe/plate/cover 768×1344 | `config.SERVER_SIZES` |
 | Workspace | `projects/` next to the app (Settings → Workspace folder, applies on restart) | `settings.workspace` |
@@ -77,6 +79,7 @@ flowchart TD
 | Version control | Local git repo (no remote); `projects/`, `data/`, `logs/`, build output ignored | 2026-10-19 |
 | Cloud video | fal.ai as the aggregator (OpenArt has no public API), Replicate as a second provider; paid per clip, user opts in per project | 2026-10-22 |
 | Inference servers | The user's own OpenAI-compatible servers (2× DGX Spark, vLLM / vLLM-Omni) are a provider for scripts, keyframe checks and video; choose "this PC" or "server" per role; local Ollama must not idle when unused | 2026-12-07 |
+| Claude provider | Third mode: Claude Code CLI (user's login) for every text job + the keyframe check; images/video/voices stay on this PC. FastH3/MiniMax-H3 can't run locally (16 GB RAM) | 2026-12-08 |
 | Build mode | Ask "sub-agents or inline" before long tasks | User preference |
 
 **Why ChatGPT can't replace a video model's text encoder:** models like LTX (Gemma) and MiniMax-H3 (Qwen3-VL) read the encoder's *internal hidden states*, not text. Only the model's own encoder works there. ChatGPT can still write and polish the prompts.

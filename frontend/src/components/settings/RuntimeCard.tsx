@@ -1,9 +1,10 @@
 // Settings card: where models run (switch mode = restart the runtime), the startup question, LAN access,
-// the workspace folder and where the local engines are installed.
+// the workspace folder, where the local engines are installed and (Claude mode) the Claude Code models.
 import { useState } from "react";
-import { Cpu, FolderOpen, LoaderCircle, Server, TriangleAlert } from "lucide-react";
+import { Cpu, FolderOpen, LoaderCircle, Server, Sparkles, TriangleAlert } from "lucide-react";
 import { api, LocalEngines, Mode, RuntimeStatus, Settings, SettingsUpdate } from "@/api";
 import { ConfirmButton, errText, Field } from "@/components/series/shared";
+import { ClaudeCard } from "@/components/settings/ClaudeCard";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -12,7 +13,13 @@ import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
 import { Switch } from "@/components/ui/switch";
 
-export const MODE_LABEL: Record<Mode, string> = { local: "This PC", server: "Your servers" };
+export const MODE_LABEL: Record<Mode, string> = { local: "This PC", claude: "Claude + this PC", server: "Your servers" };
+const MODE_ICON = { local: Cpu, claude: Sparkles, server: Server };
+const SWITCH_NOTE: Record<Mode, string> = {
+  local: "Ollama and ComfyUI are started on this PC (ComfyUI can take a few minutes); every job runs locally.",
+  claude: "Claude Code writes scripts and checks keyframes; ComfyUI is started for images and video, Ollama is stopped.",
+  server: "Ollama and ComfyUI are stopped; every job runs on your servers. Episodes using local video models need a server video model.",
+};
 
 export function RuntimeCard({ s, rt, onSaved, onRuntime }: {
   s: Settings; rt: RuntimeStatus | null; onSaved: (s: Settings) => void; onRuntime: (r: RuntimeStatus) => void;
@@ -26,7 +33,8 @@ export function RuntimeCard({ s, rt, onSaved, onRuntime }: {
     try { await fn(); } catch (e) { setErr(errText(e)); } finally { setBusy(null); }
   };
   const save = (data: SettingsUpdate, what = "save") => run(what, async () => onSaved(await api.settings_put(data)));
-  const other: Mode = s.mode === "local" ? "server" : "local";
+  const others = (["local", "claude", "server"] as Mode[]).filter((m) => m !== s.mode);
+  const Icon = MODE_ICON[s.mode];
   const wsPending = (s.workspace ?? "") !== "" && s.workspace !== s.workspace_active;
 
   return (
@@ -34,25 +42,27 @@ export function RuntimeCard({ s, rt, onSaved, onRuntime }: {
       <CardHeader className="px-4">
         <CardTitle className="text-base">Where models run</CardTitle>
         <CardDescription>
-          This PC runs Ollama, ComfyUI and Kokoro (started by the app, stopped when it closes). Your servers run every
+          This PC runs Ollama, ComfyUI and Kokoro (started by the app, stopped when it closes). Claude + this PC uses
+          Claude Code for the writing and the keyframe check, and ComfyUI + Kokoro for the rest. Your servers run every
           model on vLLM: scripts, images, voices and video. Nothing runs on this PC in server mode.
         </CardDescription>
       </CardHeader>
       <CardContent className="grid gap-4 px-4">
         <div className="flex flex-wrap items-center gap-2 text-sm">
-          {s.mode === "local" ? <Cpu className="size-4" /> : <Server className="size-4" />}
+          <Icon className="size-4" />
           <span className="font-medium">{MODE_LABEL[s.mode]}</span>
           {rt?.engines.filter((e) => e.state !== "stopped").map((e) => (
             <Badge key={e.name} variant="secondary">{e.name} {e.state}</Badge>
           ))}
-          <ConfirmButton variant="outline" size="sm" className="ml-auto" disabled={!!busy}
-            title={`Switch to ${MODE_LABEL[other]}?`} confirmLabel="Switch"
-            description={other === "server"
-              ? "Ollama and ComfyUI are stopped; every job runs on your servers. Episodes using local video models need a server video model."
-              : "Ollama and ComfyUI are started on this PC (ComfyUI can take a few minutes); every job runs locally."}
-            onConfirm={() => run("mode", async () => { onRuntime(await api.runtimeStart(other)); onSaved(await api.settings_get()); })}>
-            {busy === "mode" && <LoaderCircle className="animate-spin" />} Switch to {MODE_LABEL[other]}
-          </ConfirmButton>
+          <span className="ml-auto flex flex-wrap gap-2">
+            {others.map((other) => (
+              <ConfirmButton key={other} variant="outline" size="sm" disabled={!!busy}
+                title={`Switch to ${MODE_LABEL[other]}?`} confirmLabel="Switch" description={SWITCH_NOTE[other]}
+                onConfirm={() => run(other, async () => { onRuntime(await api.runtimeStart(other)); onSaved(await api.settings_get()); })}>
+                {busy === other && <LoaderCircle className="animate-spin" />} {MODE_LABEL[other]}
+              </ConfirmButton>
+            ))}
+          </span>
         </div>
         {!!rt?.issues.length && (
           <Alert variant="destructive"><TriangleAlert /><AlertDescription>{rt.issues.join(" · ")}</AlertDescription></Alert>
@@ -79,7 +89,15 @@ export function RuntimeCard({ s, rt, onSaved, onRuntime }: {
           {wsPending && <p className="text-xs text-warning">Restart the app to use {s.workspace}.</p>}
         </form>
 
-        {s.mode === "local" && (
+        {s.mode === "claude" && (
+          <>
+            <Separator />
+            <span className="text-sm font-medium">Claude Code</span>
+            <ClaudeCard s={s} onSaved={onSaved} />
+          </>
+        )}
+
+        {s.mode !== "server" && (
           <>
             <Separator />
             <form className="grid gap-3" onSubmit={(e) => { e.preventDefault(); save({ local }, "local"); }}>

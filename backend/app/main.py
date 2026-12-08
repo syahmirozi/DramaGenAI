@@ -13,7 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import (config, routes_insights, routes_publish, routes_series, server_media, settings_store, storage)
+from . import (claude_client, config, routes_insights, routes_publish, routes_series, server_media, settings_store, storage)
 from .deps import ensure_idle as _ensure_idle, load_project as _load
 from .jobs import Job, manager as jobs
 from .openai_client import OpenAIChat
@@ -66,6 +66,8 @@ async def health():
     out = {"mode": st.mode, "started": st.started, "servers": st.servers}
     for e in st.engines:
         out[e.name] = e.state in ("running", "external")
+    if st.claude is not None:
+        out["claude"] = bool(st.claude.get("logged_in"))
     return out
 
 
@@ -81,7 +83,8 @@ class RuntimeStart(BaseModel):
 
 @app.post("/api/runtime/start", response_model=RuntimeStatus)
 async def runtime_start(data: RuntimeStart):
-    """Startup choice: run models on this PC (starts Ollama + ComfyUI) or on the inference servers."""
+    """Startup choice: this PC (starts Ollama + ComfyUI), Claude + this PC (ComfyUI; Claude Code for text)
+    or the inference servers."""
     if jobs.active():
         raise HTTPException(409, "wait for the running job before switching")
     try:
@@ -109,6 +112,27 @@ def put_settings(data: settings_store.SettingsUpdate):
     except ValueError as exc:  # a role pointing at a model the server doesn't serve: nothing is saved
         raise HTTPException(400, str(exc))
     return settings_store.public(s)
+
+
+class ClaudeProbe(BaseModel):
+    ok: bool
+
+
+@app.post("/api/settings/claude/test")
+async def test_claude():
+    """Is the Claude Code CLI installed and logged in, and do the chosen models answer? (one tiny request each)"""
+    s = settings_store.load()
+    st = await runtime.check_claude(s)
+    models: dict[str, Optional[str]] = {}
+    if st.get("logged_in"):
+        for m in dict.fromkeys((s.claude.model, s.claude.vision_model)):
+            try:
+                await claude_client.ClaudeCli(m, s.claude.exe, timeout=120).chat_json(
+                    [{"role": "user", "content": 'Reply with {"ok": true}.'}], ClaudeProbe)
+                models[m] = None
+            except Exception as exc:
+                models[m] = str(exc)[:300]
+    return {**st, "models": models}
 
 
 @app.post("/api/settings/servers/{server_id}/test")

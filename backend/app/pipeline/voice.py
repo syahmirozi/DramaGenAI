@@ -19,8 +19,8 @@ def _pipeline(lang_code: str):
     try:
         from kokoro import KPipeline  # heavy import, only when needed
     except ImportError as exc:  # the shared desktop installer leaves Kokoro/torch out (~2 GB)
-        raise RuntimeError("Kokoro voices aren't installed in this build: use server mode for voices, "
-                           "or run from source with backend\\.venv") from exc
+        raise RuntimeError("Kokoro voices aren't installed in this build (local and Claude mode need them): "
+                           "use server mode for voices, or run from source with backend\\.venv") from exc
     return KPipeline(lang_code=lang_code, repo_id="hexgrad/Kokoro-82M")
 
 

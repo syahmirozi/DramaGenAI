@@ -1,10 +1,12 @@
 """App-wide settings, stored in data/settings.json next to projects.
 
-The app runs in one of two modes, chosen when it starts (runtime.py):
+The app runs in one of three modes, chosen when it starts (runtime.py):
 - local:  everything on this PC: Ollama (scripts, tags, keyframe check), ComfyUI (sheets, keyframes,
           plates, cover, video), Kokoro (voices). Ollama and ComfyUI run as child processes of the app.
 - server: everything on the user's inference servers (vLLM / vLLM-Omni, e.g. DGX Sparks): one
           server + model per role (script, vision, image, tts); video models are switched on per server.
+- claude: Claude Code CLI (the user's own login) for every text job and the keyframe check; images,
+          video and voices on this PC like local mode (ComfyUI + Kokoro), so Ollama never starts.
 
 Keys never leave the backend: the API only ever returns a masked hint.
 """
@@ -23,7 +25,8 @@ from .schemas import CloudVideoModel
 
 SETTINGS_PATH = config.DATA_DIR / "settings.json"
 
-Mode = Literal["local", "server"]
+Mode = Literal["local", "server", "claude"]
+MODE_LABELS = {"local": "This PC", "server": "Inference server", "claude": "Claude + this PC"}
 Role = Literal["script", "vision", "image", "tts"]
 ROLES: tuple[Role, ...] = ("script", "vision", "image", "tts")
 ROLE_LABELS = {"script": "scripts + tags", "vision": "keyframe check", "image": "images", "tts": "voices"}
@@ -61,6 +64,19 @@ class LocalEngines(BaseModel):
     comfy_python: str = str(config.COMFY_PYTHON)
 
 
+class ClaudeCode(BaseModel):
+    """Claude mode: which CLI and models. The login is the CLI's own (`claude` → /login); no key is kept here."""
+    exe: Optional[str] = None                # None = find `claude` on PATH / ~/.local/bin
+    model: str = "sonnet"                    # scripts, series, tags (alias or full id)
+    vision_model: str = "sonnet"             # keyframe check
+    effort: Optional[Literal["low", "medium", "high", "xhigh", "max"]] = None   # None = the CLI default
+
+
+def on_pc(mode: str) -> bool:
+    """Images, video and voices run on this PC (ComfyUI + Kokoro) in local and Claude mode."""
+    return mode != "server"
+
+
 class Settings(BaseModel):
     mode: Mode = "local"
     ask_on_start: bool = True                # show the local/server choice every launch
@@ -69,6 +85,7 @@ class Settings(BaseModel):
     roles: dict[str, RoleRef] = Field(default_factory=dict)
     voices: Voices = Field(default_factory=Voices)
     local: LocalEngines = Field(default_factory=LocalEngines)
+    claude: ClaudeCode = Field(default_factory=ClaudeCode)
     servers: list[InferenceServer] = Field(default_factory=list)
     # kept so a saved key isn't lost; the script writer follows the mode now
     openai_api_key: Optional[str] = None
@@ -133,6 +150,7 @@ class SettingsPublic(BaseModel):
     roles: dict[str, RoleRef] = Field(default_factory=dict)
     voices: Voices = Field(default_factory=Voices)
     local: LocalEngines = Field(default_factory=LocalEngines)
+    claude: ClaudeCode = Field(default_factory=ClaudeCode)
     servers: list[ServerPublic] = Field(default_factory=list)
     cloud_keys: dict[str, CloudKeyPublic] = Field(default_factory=dict)
     cloud_budget_usd: float = 5.0
@@ -158,6 +176,7 @@ class SettingsUpdate(BaseModel):
     roles: Optional[dict[Role, Optional[RoleRef]]] = None   # merged per role; null clears one
     voices: Optional[Voices] = None
     local: Optional[LocalEngines] = None
+    claude: Optional[ClaudeCode] = None
     servers: Optional[list[ServerUpdate]] = None  # replaces the whole list (order kept)
     fal_api_key: Optional[str] = None      # "" clears
     replicate_api_token: Optional[str] = None
@@ -240,7 +259,8 @@ def server_issues(s: Settings) -> list[str]:
 
 def update(u: SettingsUpdate) -> Settings:
     s = load()
-    data = u.model_dump(exclude_none=True, exclude={"servers", "roles", "voices", "local", "custom_video_models"})
+    data = u.model_dump(exclude_none=True, exclude={"servers", "roles", "voices", "local", "claude",
+                                                     "custom_video_models"})
     for k in ("fal_api_key", "replicate_api_token"):
         if k in data:
             data[k] = data[k].strip() or None
@@ -255,6 +275,12 @@ def update(u: SettingsUpdate) -> Settings:
         data["voices"] = u.voices
     if u.local is not None:
         data["local"] = u.local
+    if u.claude is not None:
+        c = u.claude.model_copy(update={"exe": (u.claude.exe or "").strip().strip('"') or None,
+                                        "model": u.claude.model.strip() or "sonnet",
+                                        "vision_model": u.claude.vision_model.strip() or "sonnet",
+                                        "effort": u.claude.effort or None})
+        data["claude"] = c
     if u.servers is not None:
         data["servers"] = _merge_servers(s.servers, u.servers)
     s = s.model_copy(update=data)
@@ -274,6 +300,8 @@ def update(u: SettingsUpdate) -> Settings:
 
 def describe_llm(s: Settings, role: Literal["script", "qc"]) -> dict:
     """{provider, model} for display (Analytics, health); never includes a key."""
+    if s.mode == "claude":
+        return {"provider": "claude", "model": s.claude.model if role == "script" else s.claude.vision_model}
     r = s.role("script" if role == "script" else "vision") if s.mode == "server" else None
     if r:
         return {"provider": r[0].label, "model": r[1]}
@@ -284,7 +312,7 @@ def public(s: Settings) -> SettingsPublic:
     return SettingsPublic(
         mode=s.mode, ask_on_start=s.ask_on_start, lan_access=s.lan_access, workspace=s.workspace,
         workspace_active=str(config.PROJECTS_DIR), roles=s.roles, voices=s.voices,
-        local=s.local,
+        local=s.local, claude=s.claude,
         servers=[ServerPublic(id=x.id, label=x.label, base_url=x.base_url, key_set=bool(x.api_key),
                               key_hint=f"…{x.api_key[-4:]}" if x.api_key else None, models=x.models,
                               chat_models=x.chat_models, video_models=x.video_models, voices=x.voices)

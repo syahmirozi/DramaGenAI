@@ -1,17 +1,19 @@
 """Which LLM does what, from the app's mode (settings_store): the script writer (also visual tags) and the
-keyframe checker. Local mode = Ollama on this PC; server mode = the role's model on an inference server.
+keyframe checker. Local mode = Ollama on this PC; server mode = the role's model on an inference server;
+Claude mode = the Claude Code CLI (both jobs, it reads images too).
 """
 from __future__ import annotations
 
 from typing import Optional, Union
 
 from . import config, settings_store
+from .claude_client import ClaudeCli
 from .ollama_client import Ollama
 from .openai_client import OpenAIChat
 
 SERVER_TIMEOUT_S = 900  # a big model on a server can take minutes for a long shot list
 
-LLM = Union[Ollama, OpenAIChat]
+LLM = Union[Ollama, OpenAIChat, ClaudeCli]
 
 
 class NotConfigured(ValueError):
@@ -35,6 +37,8 @@ def script_llm(s: Optional[settings_store.Settings] = None) -> LLM:
     s = s or settings_store.load()
     if s.mode == "server":
         return server_chat(*server_role("script", s))
+    if s.mode == "claude":
+        return ClaudeCli(s.claude.model, s.claude.exe, s.claude.effort)
     return Ollama()
 
 
@@ -42,11 +46,13 @@ def vision_llm(s: Optional[settings_store.Settings] = None) -> LLM:
     s = s or settings_store.load()
     if s.mode == "server":
         return server_chat(*server_role("vision", s))
+    if s.mode == "claude":
+        return ClaudeCli(s.claude.vision_model, s.claude.exe)
     return Ollama(model=config.VISION_MODEL)
 
 
 async def free_local(s: Optional[settings_store.Settings] = None) -> None:
-    """Before ComfyUI work in local mode: unload the Ollama models (nothing to do in server mode)."""
+    """Before ComfyUI work in local mode: unload the Ollama models (nothing to do in server/Claude mode)."""
     s = s or settings_store.load()
     if s.mode == "local":
         await Ollama().unload()

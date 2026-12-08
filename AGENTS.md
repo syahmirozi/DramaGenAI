@@ -8,6 +8,7 @@ Status, roadmap and decisions: [docs/PROJECT_OVERVIEW.md](docs/PROJECT_OVERVIEW.
 An **AI short-drama generator** as a **desktop app** (Tauri): premise → script → character sheets → keyframes → video clips → voices → a vertical 1080×1920 MP4 with subtitles. At startup the user picks where **every** model runs:
 
 - **This PC (local):** Ollama (scripts, tags, keyframe check), ComfyUI (sheets, keyframes, plates, cover, video), Kokoro (voices). The app starts Ollama + ComfyUI as child processes and stops them when it closes. No Windows services any more.
+- **Claude + this PC (claude):** the Claude Code CLI (`claude -p`, the user's own login) writes scripts, series, tags and checks keyframes (it reads images); ComfyUI (images + local video models) and Kokoro run on the PC. Ollama never starts, so the GPU and RAM are free for ComfyUI.
 - **Inference server (server):** the user's vLLM / vLLM-Omni servers (2× DGX Spark on the LAN): one server + model per job (script, vision, image, tts) and video models switched on per server. Nothing heavy runs on the PC.
 
 The React UI is phone-first and can also be served on the LAN (Settings → "Open on phones").
@@ -19,6 +20,7 @@ flowchart LR
   API -->|local mode: child processes| OL
   API -->|local mode: child processes| CU
   API --> OL[Ollama :11434<br/>qwen2.5:14b script, qwen2.5vl:7b QC]
+  API -.claude mode: claude -p per request.-> CC[Claude Code CLI<br/>scripts, tags, keyframe check]
   API -.server mode.-> SRV[Inference servers<br/>vLLM / vLLM-Omni, e.g. DGX Spark<br/>chat, vision, /v1/images, /v1/audio/speech, /v1/videos]
   API -->|API-format workflows| CU[ComfyUI :8188<br/>SDXL, IPAdapter, Wan, LTX]
   API --> TTS[Kokoro TTS<br/>in-process, CPU]
@@ -78,8 +80,9 @@ backend/app/
   comfy_client.py    upload / run / download / free
   ollama_client.py   chat_json with JSON-schema output; free_comfy()
   openai_client.py   same interface over Chat Completions (structured output, images for vision); also inference servers
+  claude_client.py   same interface over the Claude Code CLI (`claude -p`, stream-json in/out, --json-schema, no tools/settings/session)
   llm.py             script writer + keyframe checker for the current mode; free_local() unloads Ollama (local mode only)
-  runtime.py         startup choice (local/server): starts/stops Ollama + ComfyUI as child processes, server checks
+  runtime.py         startup choice (local/claude/server): starts/stops Ollama + ComfyUI as child processes, CLI + server checks
   server_media.py    server mode images (/v1/images/generations, /v1/images/edits with references) and voices (/v1/audio/speech)
   desktop.py         entry point the Tauri shell runs (python -m app.desktop, or the frozen dramagen-backend.exe): uvicorn on :8000
   cloud_video.py     fal.ai / Replicate image-to-video: catalogue, request mapping, queue polling, download
@@ -163,7 +166,8 @@ UI dev with hot reload: `cd frontend; npm run dev` → http://localhost:5173 (pr
 ## Rules and gotchas
 
 - **The GPU is shared.** Free ComfyUI (`Comfy.free()` / `free_comfy()`) before Ollama calls, and unload Ollama (`llm.free_local()`) before ComfyUI work. Run one model family at a time. The job queue already has a single worker; keep it that way. LLMs and video on an inference server don't touch the local GPU: skip the freeing there (check `isinstance(llm, Ollama)`).
-- **Every model follows the mode** (`settings_store.Settings.mode`, chosen at startup). Never call Ollama/ComfyUI/Kokoro or a server directly from a stage: go through `llm.script_llm()` / `llm.vision_llm()` / `llm.free_local()`, `server_media.image()` / `server_media.speech()`, and branch on `mode == "server"` for ComfyUI work. In server mode Ollama and ComfyUI are not running.
+- **Every model follows the mode** (`settings_store.Settings.mode`, chosen at startup). Never call Ollama/ComfyUI/Kokoro or a server directly from a stage: go through `llm.script_llm()` / `llm.vision_llm()` / `llm.free_local()`, `server_media.image()` / `server_media.speech()`, and branch on `mode == "server"` for ComfyUI work (`settings_store.on_pc(mode)` = local or Claude mode: ComfyUI, Kokoro and local video models). In server mode Ollama and ComfyUI are not running; in Claude mode Ollama isn't. Never compare `mode == "local"` to mean "media on this PC".
+- **Claude mode** runs one `claude -p` per LLM request from an empty `data/claude_cwd` with `--tools "" --setting-sources ""` and `--no-session-persistence`. The login is the CLI's (subscription or its own API key); never pass or store a key. Retries are folded into one user turn (`claude_client.to_turn`).
 - **Server mode images** use reference editing: people's sheet views and the location plate are uploaded as "Picture 1..N" and named that way in the prompt (`visuals.server_shot_prompt`, `sheets.server_view_prompt`).
 - **16 GB RAM:** keep big models at ≤Q4 GGUF and prefer GGUF text encoders. LTX-2.5 and MiniMax-H3 do not fit until RAM is ≥32 GB.
 - **Ports:** the app uses 8000 (API), 11434 (Ollama), 8188 (ComfyUI). In local mode it reuses an engine that already listens there and never stops one it didn't start. Don't start extra copies while the app runs.
