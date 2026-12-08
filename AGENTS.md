@@ -183,7 +183,9 @@ UI dev with hot reload: `cd frontend; npm run dev` → http://localhost:5173 (pr
 - **GPU sharing with audio:** Qwen3-TTS runs in the audio engine; `llm.free_local()` also calls its `/free` before ComfyUI work, and `voice.py` frees ComfyUI (and Ollama) before cloning lines. Kokoro is CPU.
 - **Tests never install:** `conftest._no_real_installs` stubs `Provisioner.install/start` (except in `test_provision.py`).
 - **Server mode images** use reference editing: people's sheet views and the location plate are uploaded as "Picture 1..N" and named that way in the prompt (`visuals.server_shot_prompt`, `sheets.server_view_prompt`).
-- **16 GB RAM:** keep big models at ≤Q4 GGUF and prefer GGUF text encoders. LTX-2.5 and MiniMax-H3 do not fit until RAM is ≥32 GB.
+- **16 GB RAM:** keep big models at ≤Q4 GGUF and prefer GGUF text encoders. LTX-2.5 and MiniMax-H3 do not fit until RAM is ≥32 GB. Qwen-Image-Edit runs as Q3_K_S here (`workflows.qwen_edit_unet`).
+- **Don't chain two huge model families in one ComfyUI life** (e.g. interrupt LTX-2.3, `/free`, then Qwen-Edit): unloading moves the GGUF weights back to RAM first; on 2026-12-09 ComfyUI reached 48 GB virtual and Windows ran out of memory. Restart ComfyUI between them.
+- **Hung WMI after a crash:** Python 3.13 (ComfyUI) calls WMI when torch loads, so ComfyUI hangs silently. `runtime._wmi_ok` reports it; fix with `scriptsestart_wmi.ps1` (admin) or a reboot.
 - **Ports:** the app uses 8000 (API), 11434 (Ollama), 8188 (ComfyUI). In local mode it reuses an engine that already listens there and never stops one it didn't start. Don't start extra copies while the app runs.
 - **PowerShell 5.1:** don't use `$ErrorActionPreference="Stop"` around native exes that log to stderr (ComfyUI); `&&` isn't available.
 - **ComfyUI workflows** live in `workflows.py` as code, not JSON files. Check node input names with `GET http://127.0.0.1:8188/object_info/<Node>` before adding nodes. Wan needs 4k+1 frames, LTX 8k+1; sizes are multiples of 16 (Wan) / 32 (LTX; 64 with upscale).

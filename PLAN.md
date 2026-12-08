@@ -313,6 +313,8 @@ The user has two DGX Sparks running vLLM / vLLM-Omni on the LAN (first one: `htt
 | Qwen-Image-Edit Q4_0, 3 refs @1 MP | never finished step 1 in 10 min: 16 GB RAM paging (2300 pages/s). Now Q3_K_S + 0.3 MP reference latents |
 | VACE 14B, 4 s @480×864, 6 steps | 901 s (another app held 2.3 GB VRAM); two distinct people, steady background |
 
+Crash (04:53): interrupting LTX-2.3 and freeing it, then loading Qwen-Edit in the same ComfyUI pushed it to 48.6 GB virtual memory; Windows ran out (16 GB RAM + 17 GB pagefile). Afterwards WMI hung, and with it every Python 3.13 torch import (platform.machine() asks WMI), so ComfyUI hung at start with no log. The app now detects that (`runtime._wmi_ok`) and points at `scripts/restart_wmi.ps1`.
+
 16 GB RAM lessons: an idle audio engine (~4 GB) doubled SDXL keyframe times → the app now stops it before ComfyUI work; ComfyUI needed > 240 s to start under load → 600 s limit.
 
 ## 8. Decisions

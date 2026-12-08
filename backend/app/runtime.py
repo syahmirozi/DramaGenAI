@@ -77,6 +77,25 @@ def _kill_tree(p: subprocess.Popen) -> None:
         p.kill()
 
 
+WMI_HUNG = ("Windows WMI isn't answering (often after the PC ran out of memory), so ComfyUI's Python hangs "
+            "while loading torch. Run scripts\\restart_wmi.ps1 as Administrator, or restart the PC")
+
+
+async def _wmi_ok(python: str, timeout: float = 20) -> bool:
+    """Python 3.13's platform.machine() (torch calls it on import) asks WMI; a hung WMI hangs ComfyUI forever."""
+    if sys.platform != "win32":
+        return True
+    flags = subprocess.CREATE_NO_WINDOW
+    try:
+        p = await asyncio.to_thread(subprocess.run, [python, "-c", "import platform; platform.machine()"],
+                                    capture_output=True, timeout=timeout, creationflags=flags)
+        return p.returncode == 0
+    except subprocess.TimeoutExpired:
+        return False
+    except OSError:
+        return True  # can't tell: let the normal start report what's wrong
+
+
 class Runtime:
     def __init__(self):
         self.started = False
@@ -118,6 +137,9 @@ class Runtime:
             return
         if not Path(cmd[0]).is_file() or not cwd.is_dir():
             st.state, st.error = "failed", f"not found: {cmd[0]} (set the path in Settings → This PC)"
+            return
+        if name == "comfyui" and not await _wmi_ok(cmd[0]):
+            st.state, st.error = "failed", WMI_HUNG
             return
         config.LOGS_DIR.mkdir(parents=True, exist_ok=True)
         out = open(config.LOGS_DIR / f"{name}.log", "ab")

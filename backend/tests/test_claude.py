@@ -134,3 +134,22 @@ async def test_runtime_claude_mode_starts_only_comfyui_and_checks_the_cli(monkey
     assert states == {"ollama": "stopped", "comfyui": "external", "audio": "stopped"}  # audio: not installed
     assert st.mode == "claude" and st.claude["logged_in"] is False
     assert st.issues == ["Claude Code: not logged in: run `claude` once and sign in (/login)"]
+
+
+async def test_hung_wmi_is_reported_instead_of_a_silent_comfyui_hang(monkeypatch, tmp_path):
+    """Python 3.13 asks WMI for the CPU type when torch loads; a hung WMI hung ComfyUI with no log output."""
+    py = tmp_path / "python.exe"
+    py.write_text("")
+    monkeypatch.setattr(runtime.Runtime, "_command", lambda self, name, s: ([str(py)], tmp_path, {}))
+
+    async def down(url, headers=None, timeout=3):
+        return False
+
+    async def hung(python, timeout=20):
+        return False
+    monkeypatch.setattr(runtime, "_up", down)
+    monkeypatch.setattr(runtime, "_wmi_ok", hung)
+    rt = runtime.Runtime()
+    await rt._start_engine("comfyui", settings_store.load())
+    assert rt.engines["comfyui"].state == "failed" and "restart_wmi.ps1" in rt.engines["comfyui"].error
+    assert "comfyui" not in rt.procs
