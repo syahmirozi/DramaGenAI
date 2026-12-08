@@ -20,10 +20,19 @@ def _load_hf_token() -> None:
 
 _load_hf_token()
 
-ROOT = Path(__file__).resolve().parents[2]
+FROZEN = getattr(sys, "frozen", False)   # packaged desktop app (PyInstaller backend inside the installer)
+if FROZEN:  # read-only app files in the bundle; everything the user makes in %USERPROFILE%\DramaGenAI
+    # (not %LOCALAPPDATA%\DramaGenAI: that is the installer's program folder, replaced on update/uninstall)
+    ROOT = Path(os.environ.get("DRAMAGEN_HOME", Path.home() / "DramaGenAI"))
+    BUNDLE_DIR = Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent))
+    FRONTEND_DIR = BUNDLE_DIR / "frontend"
+else:
+    ROOT = Path(__file__).resolve().parents[2]
+    BUNDLE_DIR = ROOT
+    FRONTEND_DIR = ROOT / "frontend" / "dist"
 PROJECTS_DIR = Path(os.environ.get("DRAMA_PROJECTS_DIR", ROOT / "projects"))
 DATA_DIR = Path(os.environ.get("DRAMA_DATA_DIR", ROOT / "data"))      # settings.json, metrics.jsonl
-LOGS_DIR = ROOT / "logs"                                               # Servy service logs
+LOGS_DIR = ROOT / "logs"                                               # api, ollama, comfyui logs
 
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434")
 SCRIPT_MODEL = os.environ.get("DRAMA_SCRIPT_MODEL", "qwen2.5:14b-instruct-q4_K_M")

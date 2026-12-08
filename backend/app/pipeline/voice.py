@@ -16,7 +16,11 @@ SAMPLE_RATE = 24000
 
 @functools.lru_cache(maxsize=2)
 def _pipeline(lang_code: str):
-    from kokoro import KPipeline  # heavy import, only when needed
+    try:
+        from kokoro import KPipeline  # heavy import, only when needed
+    except ImportError as exc:  # the shared desktop installer leaves Kokoro/torch out (~2 GB)
+        raise RuntimeError("Kokoro voices aren't installed in this build: use server mode for voices, "
+                           "or run from source with backend\\.venv") from exc
     return KPipeline(lang_code=lang_code, repo_id="hexgrad/Kokoro-82M")
 
 

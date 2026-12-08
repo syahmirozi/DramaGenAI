@@ -269,6 +269,6 @@ _apply_workspace()
 config.PROJECTS_DIR.mkdir(parents=True, exist_ok=True)
 app.mount("/files", StaticFiles(directory=config.PROJECTS_DIR), name="files")
 
-_FRONTEND = config.ROOT / "frontend" / "dist"
+_FRONTEND = config.FRONTEND_DIR
 if _FRONTEND.exists():
     app.mount("/", StaticFiles(directory=_FRONTEND, html=True), name="frontend")

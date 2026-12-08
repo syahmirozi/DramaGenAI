@@ -1,4 +1,5 @@
-# Build the DramaGenAI desktop app (Tauri shell + React UI; the Python backend runs from backend\.venv).
+# Build the DramaGenAI desktop app: Tauri shell + React UI + frozen Python backend (PyInstaller) + ffmpeg.
+# The installer runs on a PC without Python; Kokoro is left out (local-mode voices need a source install).
 #   build.cmd               tests -> UI build -> installer: desktop\src-tauri\target\release\bundle\nsis\*-setup.exe
 #   build.cmd -CheckOnly    tests -> UI build -> cargo check (no installer; safe for agents)
 #   build.cmd -SkipTests
@@ -37,6 +38,11 @@ Run "UI build" (Join-Path $root "frontend") "npm.cmd" @("run", "build")
 if ($CheckOnly) {
     Run "desktop shell (cargo check)" (Join-Path $root "desktop\src-tauri") "cargo" @("check")
 } else {
+    # self-contained backend (no Python needed on the target PC): dist-backend\dramagen-backend
+    & $python -m PyInstaller --version 2>$null | Out-Null
+    if ($LASTEXITCODE -ne 0) { Run "install PyInstaller" $root $python @("-m", "pip", "install", "pyinstaller") }
+    Run "freeze backend (PyInstaller)" $root $python @("-m", "PyInstaller", "--noconfirm", "--log-level", "WARN",
+        "--distpath", "dist-backend", "--workpath", "build-backend", "scripts\backend.spec")
     if (-not (Test-Path (Join-Path $root "desktop\node_modules"))) {
         Run "desktop npm install" (Join-Path $root "desktop") "npm.cmd" @("install")
     }

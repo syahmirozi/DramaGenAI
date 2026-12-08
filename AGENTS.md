@@ -81,7 +81,7 @@ backend/app/
   llm.py             script writer + keyframe checker for the current mode; free_local() unloads Ollama (local mode only)
   runtime.py         startup choice (local/server): starts/stops Ollama + ComfyUI as child processes, server checks
   server_media.py    server mode images (/v1/images/generations, /v1/images/edits with references) and voices (/v1/audio/speech)
-  desktop.py         entry point the Tauri shell runs (python -m app.desktop): uvicorn on :8000 (LAN if enabled)
+  desktop.py         entry point the Tauri shell runs (python -m app.desktop, or the frozen dramagen-backend.exe): uvicorn on :8000
   cloud_video.py     fal.ai / Replicate image-to-video: catalogue, request mapping, queue polling, download
   settings_store.py  data/settings.json (mode, server roles + voices, servers, local engine paths, workspace, keys — never returned)
   deps.py            shared route helpers (load_project/load_series/ensure_idle)
@@ -102,7 +102,8 @@ frontend/src/        React + Vite + TS + Tailwind v4 + shadcn/ui
   components/ui/     shadcn components (after `npx shadcn add`, run `npm run ui:fix`)
   components/{series,episode,analytics,publish}/   page parts
   lib/               router.ts, jobs.tsx (live job context), utils.ts
-scripts/             build_desktop.ps1 (build.cmd), model downloads, uninstall_services.ps1 (old services), smoke tests
+scripts/             build_desktop.ps1 (build.cmd), backend.spec (PyInstaller: backend + UI + prompts + ffmpeg, no Kokoro/torch),
+                     model downloads, uninstall_services.ps1 (old services), smoke tests
 desktop/             Tauri v2 shell: src-tauri/ (Rust, starts the backend, stops it on close), splash/ (shown while it starts)
 docs/                guides (neowhite-hostname.md), PROJECT_OVERVIEW.md
 projects/            generated data (default workspace; Settings → Workspace folder) — never commit, never bulk-delete
@@ -128,7 +129,8 @@ logs/                service logs (Servy)
 ## Commands
 
 ```powershell
-# build the desktop app (tests -> UI build -> Tauri installer in desktop\src-tauri\target\release\bundle\nsis)
+# build the shareable installer (tests -> UI -> frozen backend -> Tauri NSIS installer in desktop/src-tauri/target/release/bundle/nsis).
+# Installed app: no Python needed; data, projects and logs in %USERPROFILE%\DramaGenAI (the program installs to %LOCALAPPDATA%\DramaGenAI); local-mode voices need a source install (no Kokoro)
 build.cmd
 build.cmd -CheckOnly                # tests + UI build + cargo check (safe for agents to run)
 #  log: logs\build\build_<ts>.log

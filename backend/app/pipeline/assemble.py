@@ -27,6 +27,9 @@ X264 = ["-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv42
 
 
 def find_tool(name: str) -> str:
+    bundled = config.BUNDLE_DIR / "bin" / f"{name}.exe"  # the desktop installer ships ffmpeg/ffprobe
+    if config.FROZEN and bundled.exists():
+        return str(bundled)
     found = shutil.which(name)
     if found:
         return found

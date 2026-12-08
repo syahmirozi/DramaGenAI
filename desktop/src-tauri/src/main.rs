@@ -55,26 +55,40 @@ fn http(method: &str, path: &str) -> Option<u16> {
     std::str::from_utf8(&buf[..n]).ok()?.split_whitespace().nth(1)?.parse().ok()
 }
 
-fn start_backend(root: &Path) -> Result<Option<Child>, String> {
+/// Installed app: the bundled backend exe (resources/backend), logs in %USERPROFILE%\DramaGenAI\logs.
+/// From source: backend\.venv python -m app.desktop, logs in <repo>\logs.
+fn start_backend(bundled: Option<PathBuf>) -> Result<Option<Child>, String> {
     if http("GET", "/api/health") == Some(200) {
         return Ok(None); // a backend is already running (dev): use it, don't own it
     }
-    let py = python(root);
-    if !py.is_file() {
-        return Err(format!("Python not found: {}\nSet DRAMAGEN_PYTHON or create backend\\.venv.", py.display()));
-    }
-    let logs = root.join("logs");
+    let (mut cmd, logs, what) = match bundled {
+        Some(exe) => {
+            // same folder as the backend's data (config.ROOT when frozen); not the install folder
+            let home = std::env::var("DRAMAGEN_HOME").map(PathBuf::from).unwrap_or_else(|_| {
+                std::env::var("USERPROFILE").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from(".")).join("DramaGenAI")
+            });
+            let mut c = Command::new(&exe);
+            c.current_dir(exe.parent().unwrap_or(Path::new(".")));
+            (c, home.join("logs"), exe)
+        }
+        None => {
+            let root = root_dir();
+            let py = python(&root);
+            if !py.is_file() {
+                return Err(format!("Python not found: {}\nSet DRAMAGEN_PYTHON or create backend\\.venv.", py.display()));
+            }
+            let mut c = Command::new(&py);
+            c.args(["-m", "app.desktop"]).current_dir(root.join("backend"));
+            (c, root.join("logs"), py)
+        }
+    };
     let _ = fs::create_dir_all(&logs);
     let log = OpenOptions::new().create(true).append(true).open(logs.join("api.log")).map_err(|e| e.to_string())?;
     let err = log.try_clone().map_err(|e| e.to_string())?;
-    let mut cmd = Command::new(&py);
-    cmd.args(["-m", "app.desktop"])
-        .current_dir(root.join("backend"))
-        .stdout(Stdio::from(log))
-        .stderr(Stdio::from(err));
+    cmd.stdout(Stdio::from(log)).stderr(Stdio::from(err));
     #[cfg(windows)]
     cmd.creation_flags(CREATE_NO_WINDOW);
-    cmd.spawn().map(Some).map_err(|e| format!("could not start {}: {e}", py.display()))
+    cmd.spawn().map(Some).map_err(|e| format!("could not start {}: {e}", what.display()))
 }
 
 fn stop_backend(child: Option<Child>) {
@@ -95,9 +109,11 @@ fn stop_backend(child: Option<Child>) {
 fn main() {
     let app = tauri::Builder::default()
         .setup(|app| {
-            let root = root_dir();
+            let bundled = app.path().resource_dir().ok()
+                .map(|d| d.join("backend").join("dramagen-backend.exe"))
+                .filter(|p| p.is_file());
             let window = app.get_webview_window("main").expect("main window");
-            match start_backend(&root) {
+            match start_backend(bundled) {
                 Err(e) => {
                     app.manage(Backend(Mutex::new(None)));
                     let w = window.clone();

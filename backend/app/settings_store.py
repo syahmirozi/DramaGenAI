@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field, model_validator
 from . import config
 from .schemas import CloudVideoModel
 
-SETTINGS_PATH = config.ROOT / "data" / "settings.json"
+SETTINGS_PATH = config.DATA_DIR / "settings.json"
 
 Mode = Literal["local", "server"]
 Role = Literal["script", "vision", "image", "tts"]
