@@ -374,7 +374,10 @@ class Provisioner:
                 if kinds is None and self.status.state != "failed":  # a partial pass (nodes) decides nothing
                     self.status.state = "done"
                 return self.status
-            known = {x.id for x in self.status.items}
+            known = {x.id: x for x in self.status.items}
+            for g, i in todo:  # missing on disk now: pending again, whatever an earlier pass reported
+                if _item_id(i) in known:
+                    known[_item_id(i)].state, known[_item_id(i)].error = "pending", None
             self.status.items += [ItemStatus(id=_item_id(i), group=g, label=_item_label(i), kind=i[0])
                                   for g, i in todo if _item_id(i) not in known]
             self.status.state, self.status.started_at = "installing", self.status.started_at or time.time()
@@ -382,8 +385,6 @@ class Provisioner:
             tags = None
             for g, item in todo:
                 st = byid[_item_id(item)]
-                if st.state == "done":
-                    continue
                 st.state, st.error = "running", None
                 self.status.message = f"Installing {st.label}"
                 try:

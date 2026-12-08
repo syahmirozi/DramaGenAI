@@ -104,6 +104,10 @@ async def test_install_downloads_files_and_reports_failures(monkeypatch):
     assert (provision.comfy_models(s) / "unet" / "Wan2.1_14B_VACE-Q4_K_S.gguf").read_bytes() == b"weights"
     # nothing left to do for wan5b now
     assert await provision.missing(s, ["wan5b"]) == []
+    # a file that disappears (deleted as corrupt) is installed again, not skipped as "done"
+    (provision.comfy_models(s) / "vae" / "wan2.2_vae.safetensors").unlink()
+    st = await provision.provisioner.install(s, keys=["wan5b"])
+    assert (provision.comfy_models(s) / "vae" / "wan2.2_vae.safetensors").is_file()
 
 
 async def _no_sleep(*_a):
