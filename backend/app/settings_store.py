@@ -62,6 +62,9 @@ class LocalEngines(BaseModel):
     ollama_exe: str = str(config.OLLAMA_EXE)
     comfy_dir: str = str(config.COMFY_DIR)
     comfy_python: str = str(config.COMFY_PYTHON)
+    # images on this PC: SDXL + IPAdapter (fast), or Qwen-Image-Edit-2511 with the sheets/plate as
+    # "Picture n" references (the same prompts and reference chains as server mode)
+    image_model: Literal["sdxl", "qwen_edit"] = "sdxl"
 
 
 class ClaudeCode(BaseModel):
@@ -75,6 +78,11 @@ class ClaudeCode(BaseModel):
 def on_pc(mode: str) -> bool:
     """Images, video and voices run on this PC (ComfyUI + Kokoro) in local and Claude mode."""
     return mode != "server"
+
+
+def ref_images(s: "Settings") -> bool:
+    """Images come from a reference-editing model ("Picture n" prompts): the server's, or Qwen-Image-Edit here."""
+    return s.mode == "server" or s.local.image_model == "qwen_edit"
 
 
 class Settings(BaseModel):

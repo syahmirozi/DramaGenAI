@@ -18,6 +18,7 @@ export const VIDEO_MODES: VideoModeInfo[] = [
   { key: "wan5b", label: "Wan 2.2 5B", kind: "local", hint: "AI motion, ~4 min/shot", available: true, audio: false },
   { key: "wan14b", label: "Wan 2.2 14B", kind: "local", hint: "best motion, ~8 min/shot", available: true, audio: false },
   { key: "ltx23", label: "LTX-2.3", kind: "local", hint: "AI motion + sound, ~7 min/shot", available: true, audio: true },
+  { key: "vace", label: "Wan 2.1 VACE 14B", kind: "local", hint: "keyframe + character sheets", available: true, audio: false },
 ];
 
 export const GENRES = ["romance", "revenge", "CEO romance", "family drama", "werewolf romance", "thriller", "comedy", "fantasy"];
@@ -157,7 +158,8 @@ export const ROLES: { key: Role; label: string; hint: string }[] = [
 ];
 export interface RoleRef { server: string; model: string }
 export interface Voices { female: string[]; male: string[]; narrator?: string | null }
-export interface LocalEngines { ollama_exe: string; comfy_dir: string; comfy_python: string }
+/** image_model: SDXL + IPAdapter, or Qwen-Image-Edit-2511 with the sheets as "Picture n" references. */
+export interface LocalEngines { ollama_exe: string; comfy_dir: string; comfy_python: string; image_model: "sdxl" | "qwen_edit" }
 
 export interface Settings {
   mode: Mode; ask_on_start: boolean; lan_access: boolean;

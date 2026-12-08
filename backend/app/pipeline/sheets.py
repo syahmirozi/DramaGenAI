@@ -245,7 +245,7 @@ async def render_sheet(owner: Owner, c: Character, look: Look, comfy: Comfy) -> 
     """Render face -> front (face ref) -> back (outfit ref) and the composite. Returns (paths, seed).
     Server mode: the same chain on the server's image model (front/back as reference edits)."""
     base, seed, paths = _dir(owner), new_seed(), {}
-    if settings_store.load().mode == "server":
+    if settings_store.ref_images(settings_store.load()):
         for view in VIEWS:
             rel = f"characters/{c.id}_{look.id}_{view}_{seed}.png"
             ref = {"front": paths.get("face"), "back": paths.get("front")}.get(view)
@@ -358,7 +358,7 @@ async def generate_plates(series: Series, loc_ids: Optional[list[str]] = None, *
     await ensure_tags(series, llm, progress=progress)
     await llm_choice.free_local()
     comfy = comfy or Comfy()
-    server = settings_store.load().mode == "server"
+    server = settings_store.ref_images(settings_store.load())
     for i, loc in enumerate(todo):
         await progress(f"Location {loc.name} ({i + 1}/{len(todo)})", 0.1 + 0.9 * i / len(todo))
         seed = new_seed()

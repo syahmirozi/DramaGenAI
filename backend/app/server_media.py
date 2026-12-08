@@ -1,4 +1,5 @@
-"""Server mode images and voices on vLLM-Omni (OpenAI-style endpoints).
+"""Server mode images and voices on vLLM-Omni (OpenAI-style endpoints); the same image requests run on
+Qwen-Image-Edit in ComfyUI when this PC makes the images (Settings → This PC → image model).
 
 - images: POST /images/generations (text only) or /images/edits (multipart, reference images as
   repeated image[]: a reference-capable model such as Qwen-Image-Edit or FLUX.2 keeps faces/outfits).
@@ -14,7 +15,7 @@ from typing import Optional
 
 import httpx
 
-from . import config, llm, settings_store
+from . import config, llm, settings_store, workflows
 from .cloud_video import jpeg_bytes
 
 log = logging.getLogger(__name__)
@@ -40,15 +41,44 @@ def _error(r: httpx.Response) -> str:
 
 
 def image_model(s: Optional[settings_store.Settings] = None) -> str:
+    s = s or settings_store.load()
+    if s.mode != "server":
+        return f"comfyui:{workflows.QWEN_EDIT_UNET}"
     srv, model = llm.server_role("image", s)
     return f"{srv.label}:{model}"
 
 
+def max_refs(s: Optional[settings_store.Settings] = None) -> int:
+    """How many reference pictures one request takes (Qwen-Image-Edit in ComfyUI: 3)."""
+    s = s or settings_store.load()
+    return 8 if s.mode == "server" else workflows.QWEN_EDIT_MAX_REFS
+
+
+async def _local_image(prompt: str, dest: Path, refs: list[Path], size: str, seed: Optional[int],
+                       negative: str) -> Path:
+    """The same request on this PC: Qwen-Image-Edit-2511 in ComfyUI (local / Claude mode)."""
+    from .comfy_client import Comfy
+    from .pipeline.common import new_seed
+    comfy = Comfy()
+    w, h = (int(v) for v in size.split("x"))
+    seed = seed if seed is not None else new_seed()
+    names = [await comfy.upload(p, f"ref_{seed}_{i}_{p.name}") for i, p in enumerate(refs[:workflows.QWEN_EDIT_MAX_REFS], 1)]
+    wf = workflows.qwen_edit(prompt, negative or "blurry, deformed, text, watermark, split screen, collage",
+                             seed % 2**31, f"dramagen/qwen_{dest.stem}", names, w, h)
+    files = await comfy.run(wf)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    await comfy.download(files[0], dest)
+    return dest
+
+
 async def image(prompt: str, dest: Path, *, refs: Optional[list[Path]] = None, size: str = "768x1344",
                 seed: Optional[int] = None, negative: str = "", s: Optional[settings_store.Settings] = None) -> Path:
-    """Render one image with the server's image model and save it as PNG at `dest`."""
-    srv, model = llm.server_role("image", s)
+    """Render one image with the server's image model (or Qwen-Image-Edit on this PC) and save it as PNG."""
+    s = s or settings_store.load()
     refs = [p for p in refs or [] if p and Path(p).is_file()]
+    if s.mode != "server":
+        return await _local_image(prompt, dest, [Path(p) for p in refs], size, seed, negative)
+    srv, model = llm.server_role("image", s)
     base, who = srv.base_url.rstrip("/"), f"{srv.label} ({model})"
     try:
         async with httpx.AsyncClient(timeout=IMAGE_TIMEOUT_S) as c:

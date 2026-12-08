@@ -10,6 +10,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
 import { Switch } from "@/components/ui/switch";
 
@@ -102,6 +103,19 @@ export function RuntimeCard({ s, rt, onSaved, onRuntime }: {
             <Separator />
             <form className="grid gap-3" onSubmit={(e) => { e.preventDefault(); save({ local }, "local"); }}>
               <span className="text-sm font-medium">This PC's engines</span>
+              <Field label="Image model (sheets, keyframes, plates, cover)" htmlFor="rt-img"
+                hint={local.image_model === "qwen_edit"
+                  ? "Qwen-Image-Edit-2511: people's sheets and the location plate go in as Picture 1–3. Slower, closer likeness."
+                  : "SDXL + IPAdapter: fast; faces and outfits come from the sheets through IPAdapter."}>
+                <Select value={local.image_model} disabled={!!busy}
+                  onValueChange={(v) => { const next = { ...local, image_model: v as LocalEngines["image_model"] }; setLocal(next); save({ local: next }, "local"); }}>
+                  <SelectTrigger id="rt-img" className="w-full"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="sdxl">SDXL + IPAdapter</SelectItem>
+                    <SelectItem value="qwen_edit">Qwen-Image-Edit-2511 (references)</SelectItem>
+                  </SelectContent>
+                </Select>
+              </Field>
               <Field label="ollama.exe" htmlFor="rt-ol">
                 <Input id="rt-ol" value={local.ollama_exe} onChange={(e) => setLocal({ ...local, ollama_exe: e.target.value })}
                   onBlur={() => save({ local }, "local")} />

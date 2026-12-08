@@ -33,6 +33,7 @@ flowchart TD
 | — | Deployment | ♻️ Replaced | Servy services removed in favour of the desktop app (`scripts/uninstall_services.ps1` once) |
 | — | **Desktop app + local/server mode** | ✅ Built, server mode live-tested for video only | Tauri shell (`desktop/`), startup choice, child-process engines, every stage routed by mode (images/voices via vLLM-Omni), workspace folder setting. Needs image + TTS models deployed on a Spark to run server mode end to end |
 | — | **Claude + this PC mode** | ✅ Built, live-tested for script + keyframe check | Claude Code CLI writes scripts/series/tags and checks keyframes; ComfyUI (SDXL, Wan 2.2, LTX-2.3) + Kokoro on this PC, no Ollama. Models and effort in Settings |
+| — | Qwen-Image-Edit-2511 + Wan 2.1 VACE 14B on this PC | ✅ Built, live test pending | Image model setting (SDXL or Qwen-Edit with Picture 1–3 refs); `vace` video mode with sheet references |
 | — | Video model upgrade | ✅ Done | Wan 2.2 14B + LTX-2.3 HQ added; comparison page |
 | — | Series + episodes | ✅ Built (needs API restart) | Series bible, storyline, shared characters, cover; episodes in `projects/<sid>/episodes/epNN/` |
 | — | Analytics + Publish pages, shadcn UI | ✅ Built (needs UI build + API restart) | Dock: Series · Analytics · Publish · Settings |
@@ -53,7 +54,7 @@ flowchart TD
 | Server roles | script, vision, image, tts: one server + model each; voices mapped per gender | Settings → Server models |
 | Server image sizes | face 1024², body/keyframe/plate/cover 768×1344 | `config.SERVER_SIZES` |
 | Workspace | `projects/` next to the app (Settings → Workspace folder, applies on restart) | `settings.workspace` |
-| Image models | RealVisXL 5 (realistic), Animagine XL 4 (anime) | `workflows.STYLES` |
+| Image models | RealVisXL 5 (realistic), Animagine XL 4 (anime); or Qwen-Image-Edit-2511 with references (Settings → This PC → Image model) | `workflows.STYLES`, `settings.local.image_model` |
 | Video default for new projects | `wan5b` | `schemas.ProjectCreate.video_mode` |
 | Cloud video budget | $5 per clips job (estimate checked before the first request) | Settings page / `data/settings.json` |
 | Keyframe IPAdapter start | 0.3 (0 caused stacked-panel collages) | `config.KF_REF_START` |
@@ -104,7 +105,7 @@ flowchart TD
 | High | **Mix LTX-generated audio** (ambience/SFX) under dialogue in assembly | `assemble.segment_from_clip` currently drops clip audio (`-an`) |
 | Medium | After RAM ≥32 GB: **LTX-2.5** (unsloth Q4_K_M 13.6 GB + Gemma-4 int8 encoder 15.4 GB) | Gated community Gemma-4 GGUF exists (needs a ComfyUI-GGUF patch) |
 | Medium | **MiniMax-H3 `ref2va` on the DGX Spark**: first live episode, then compare with LTX-2.3 | Built as `srv_fasth3_omni_nvfp4_qad[_scene]`; timeline guides need base H3 weights (not FastH3) |
-| Medium | Two-person shots blend faces | Better masks/regional prompting, or a reference-to-video model |
+| Medium | Two-person shots blend faces | Try Qwen-Image-Edit (references) + Wan VACE (sheets as video refs) and compare |
 | Medium | Final length overshoots target when lines are long | Tighten `fit_to_target` or shorten lines in the prompt |
 | Low | Wan 2.2 Animate for pose-driven action | Q3_K_M GGUF fits; reference video required |
 | Low | n8n phase 6 | Webhook into `/api/projects` + `/run/all` |

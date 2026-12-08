@@ -36,6 +36,7 @@ class VideoModel:
     max_s: float
     frame_step: int          # frames must be frame_step*k + 1
     build: Callable[..., dict]
+    refs: bool = False       # also takes the people's sheet fronts (build(..., refs=[uploaded names]))
 
 
 def _frames(duration_s: float, m: "VideoModel") -> int:
@@ -50,11 +51,13 @@ VIDEO_MODELS: dict[str, VideoModel] = {
     "ltx23": VideoModel("ltx23", "LTX-2.3 HQ (Q4 + 2x upscale)", 24, 5.0, 8,
                         partial(workflows.ltx23_i2v, width=config.LTX_W, height=config.LTX_H,
                                 upscale=config.LTX_UPSCALE)),
+    "vace": VideoModel("vace", "Wan 2.1 VACE 14B (sheets as refs)", 16, 5.0, 4, workflows.wan_vace, refs=True),
 }
 
 
 LOCAL_HINTS = {"wan5b": "AI motion, ~4 min/shot", "wan14b": "best motion, ~8 min/shot",
-               "ltx23": "AI motion + sound, ~7 min/shot"}
+               "ltx23": "AI motion + sound, ~7 min/shot",
+               "vace": "keyframe + character sheets, keeps faces/outfits"}
 
 
 class VideoModeInfo(BaseModel):
@@ -104,6 +107,21 @@ def motion_prompt(shot: Shot, chars) -> str:
             "Clear, natural body movement and expressive acting, consistent faces, cinematic camera.")
 
 
+def sheet_refs(project: Project, shot: Shot, limit: int = 3) -> list:
+    """Sheet front views (or faces / portraits) of the shot's people, in the scene's looks, left -> right."""
+    from . import sheets
+    pdir = storage.project_dir(project.id)
+    chars = char_map(project)
+    scene = next((sc for sc in (project.story.scenes if project.story else []) if any(s.id == shot.id for s in sc.shots)), None)
+    out = []
+    for cid in [c for c in shot.characters if c in chars][:limit]:
+        look = sheets.look_of(chars[cid], scene.looks.get(cid) if scene else None)
+        rel = look.sheet.get("front") or look.sheet.get("face") or (chars[cid].portrait if look.id == sheets.DEFAULT else None)
+        if rel and (pdir / rel).is_file():
+            out.append(pdir / rel)
+    return out
+
+
 async def render_clip(project: Project, shot: Shot, model_key: str, comfy: Comfy, dest_rel: str,
                       on_tick=None, seed: Optional[int] = None, server=None) -> dict:
     """Render one clip with a given model into the project folder. Returns timing info.
@@ -125,8 +143,11 @@ async def render_clip(project: Project, shot: Shot, model_key: str, comfy: Comfy
     frames = clip_frames(shot.duration_s, model_key)
     image = await comfy.upload(pdir / shot.keyframe, f"{project.id}_{shot.id}_kf.png")
     seed = seed or new_seed()
+    extra = {}
+    if m.refs:
+        extra["refs"] = [await comfy.upload(p, f"{project.id}_{p.name}") for p in sheet_refs(project, shot)]
     wf = m.build(image, motion_prompt(shot, char_map(project)), NEGATIVE, seed, frames,
-                 f"dramagen/{project.id}/{model_key}_{shot.id}")
+                 f"dramagen/{project.id}/{model_key}_{shot.id}", **extra)
     t0 = time.time()
     files = await comfy.run(wf, on_tick=on_tick)
     video = next((f for f in files if f["filename"].endswith((".mp4", ".webm"))), files[0])

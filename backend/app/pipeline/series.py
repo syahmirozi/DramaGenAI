@@ -305,7 +305,7 @@ async def generate_cover(series: Series, prompt: Optional[str] = None, use_chara
     comfy = comfy or Comfy()
     sdir = storage.series_dir(series.id)
     leads = series.characters[:2]
-    server = settings_store.load().mode == "server"
+    server = settings_store.ref_images(settings_store.load())
     refs: list[str] = []
     ref_paths: list = []
     if use_characters and leads:

@@ -70,6 +70,22 @@ EXTRA = {
         ("unsloth/gemma-3-12b-it-qat-GGUF", "gemma-3-12b-it-qat-UD-Q4_K_XL.gguf", "text_encoders", "gemma-3-12b-it-qat-UD-Q4_K_XL.gguf"),
         ("Lightricks/LTX-2.3", "ltx-2.3-spatial-upscaler-x2-1.1.safetensors", "latent_upscale_models", "ltx-2.3-spatial-upscaler-x2-1.1.safetensors"),
     ],
+    # Qwen-Image-Edit-2511 (images from reference pictures, like server mode): Q4_0 GGUF + Qwen2.5-VL 7B GGUF
+    # text encoder (its mmproj must sit next to it, named after it: ComfyUI-GGUF finds it by name) + 4-step LoRA
+    "qwenedit": [
+        ("unsloth/Qwen-Image-Edit-2511-GGUF", "qwen-image-edit-2511-Q4_0.gguf", "unet", "qwen-image-edit-2511-Q4_0.gguf"),
+        ("unsloth/Qwen2.5-VL-7B-Instruct-GGUF", "Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf", "text_encoders", "Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf"),
+        ("unsloth/Qwen2.5-VL-7B-Instruct-GGUF", "mmproj-F16.gguf", "text_encoders", "Qwen2.5-VL-7B-Instruct-mmproj-F16.gguf"),
+        ("Comfy-Org/Qwen-Image_ComfyUI", "split_files/vae/qwen_image_vae.safetensors", "vae", "qwen_image_vae.safetensors"),
+        ("lightx2v/Qwen-Image-Edit-2511-Lightning", "Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors", "loras", "Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors"),
+    ],
+    # Wan 2.1 VACE 14B (video from a keyframe + character references): Q4_K_S GGUF + lightx2v step-distill LoRA;
+    # uses the Wan 2.1 VAE and umt5 encoder already downloaded for wan14b / wan5b
+    "vace": [
+        ("QuantStack/Wan2.1_14B_VACE-GGUF", "Wan2.1_14B_VACE-Q4_K_S.gguf", "unet", "Wan2.1_14B_VACE-Q4_K_S.gguf"),
+        ("Kijai/WanVideo_comfy", "Wan21_T2V_14B_lightx2v_cfg_step_distill_lora_rank32.safetensors", "loras", "Wan21_T2V_14B_lightx2v_cfg_step_distill_lora_rank32.safetensors"),
+        ("Comfy-Org/Wan_2.2_ComfyUI_Repackaged", "split_files/vae/wan_2.1_vae.safetensors", "vae", "wan_2.1_vae.safetensors"),
+    ],
     # Higher-quality LTX-2.3 weights (less quantization loss; partially offloaded on 12 GB)
     "ltx23hq": [
         ("unsloth/LTX-2.3-GGUF", "distilled-1.1/ltx-2.3-22b-distilled-1.1-Q4_K_M.gguf", "unet", "ltx-2.3-22b-distilled-1.1-Q4_K_M.gguf"),

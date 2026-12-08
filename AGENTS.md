@@ -61,6 +61,7 @@ Episode scripts use the bible + a recap of earlier episodes + this and the next 
 | `wan5b` | Wan 2.2 TI2V 5B fp8, 12 steps (default) | 480×864 @24 (capped 3 s) | ~4 min |
 | `wan14b` | Wan 2.2 I2V A14B GGUF Q4_K_S ×2 + Lightning 4-step LoRAs | 480×864 @16 | ~8 min |
 | `ltx23` | LTX-2.3 distilled Q4_K_M GGUF + Gemma-3 12B GGUF, 2-stage (x2 latent upscale), **with audio** | 576×1024 @24 | ~7 min |
+| `vace` | Wan 2.1 VACE 14B Q4_K_S GGUF + lightx2v LoRA (6 steps): keyframe pinned as frame 0, the shot's people's sheet fronts stitched as the reference image | 480×864 @16 | not benchmarked yet |
 | `fal_kling3_scene`, `fal_seedance2_scene` | **Cloud scene mode** (`pipeline/scene_clips.py`): one clip per scene (chunks ≤15 s), character sheets as references, dialogue spoken by the model with lip-sync; shots point at their window (`clip_offset_s`), assembly uses the clip's audio (`clip_audio`) | 720p | paid per clip |
 | `fal_*`, custom | **Cloud** (`cloud_video.py`): fal.ai / Replicate, e.g. Seedance 2.0, Kling 3.0, Veo 3.1 Fast, Hailuo 02; custom models from Settings | provider's | ~1–3 min, paid per clip |
 | `srv_<model>`, `srv_<model>_scene` | **Inference server** (`cloud_video.server_models`): video models switched on in Settings → Inference servers; vLLM-Omni `/v1/videos` multipart jobs. MiniMax H3 / FastH3 Omni = Ref2VA (references "Picture 1..", 768×1344, 4–15 s, with sound), per shot or per scene (`h3_ref`). Same model on several servers = clips in parallel | 768×1344 @24 (H3) | ~4–8 min per 4–5 s clip on one DGX Spark, free |
@@ -151,7 +152,7 @@ cd frontend; npm run build
 powershell -ExecutionPolicy Bypass -File scripts\uninstall_services.ps1
 
 # models
-D:\ComfyUI\venv\Scripts\python.exe scripts\download_models.py [wan14b] [ltx23] [ltx23hq]
+D:\ComfyUI\venv\Scripts\python.exe scripts\download_models.py [wan14b] [ltx23] [ltx23hq] [qwenedit] [vace]
 
 # compare video models on the same shots
 cd backend; .venv\Scripts\python.exe -m app.compare <project_id> --shots s05,s06,s12 --models wan5b,wan14b,ltx23 --seconds 4
@@ -168,6 +169,7 @@ UI dev with hot reload: `cd frontend; npm run dev` → http://localhost:5173 (pr
 - **The GPU is shared.** Free ComfyUI (`Comfy.free()` / `free_comfy()`) before Ollama calls, and unload Ollama (`llm.free_local()`) before ComfyUI work. Run one model family at a time. The job queue already has a single worker; keep it that way. LLMs and video on an inference server don't touch the local GPU: skip the freeing there (check `isinstance(llm, Ollama)`).
 - **Every model follows the mode** (`settings_store.Settings.mode`, chosen at startup). Never call Ollama/ComfyUI/Kokoro or a server directly from a stage: go through `llm.script_llm()` / `llm.vision_llm()` / `llm.free_local()`, `server_media.image()` / `server_media.speech()`, and branch on `mode == "server"` for ComfyUI work (`settings_store.on_pc(mode)` = local or Claude mode: ComfyUI, Kokoro and local video models). In server mode Ollama and ComfyUI are not running; in Claude mode Ollama isn't. Never compare `mode == "local"` to mean "media on this PC".
 - **Claude mode** runs one `claude -p` per LLM request from an empty `data/claude_cwd` with `--tools "" --setting-sources ""` and `--no-session-persistence`. The login is the CLI's (subscription or its own API key); never pass or store a key. Retries are folded into one user turn (`claude_client.to_turn`).
+- **Local image model** (`settings.local.image_model`): `sdxl` (SDXL + IPAdapter) or `qwen_edit` (Qwen-Image-Edit-2511 Q4_0 GGUF + 4-step Lightning LoRA in ComfyUI, `workflows.qwen_edit`). `qwen_edit` takes the server-mode path (`settings_store.ref_images`): same prompts and reference chains, `server_media.image` renders them in ComfyUI, max 3 pictures per request (the plate is dropped when 3 people fill them).
 - **Server mode images** use reference editing: people's sheet views and the location plate are uploaded as "Picture 1..N" and named that way in the prompt (`visuals.server_shot_prompt`, `sheets.server_view_prompt`).
 - **16 GB RAM:** keep big models at ≤Q4 GGUF and prefer GGUF text encoders. LTX-2.5 and MiniMax-H3 do not fit until RAM is ≥32 GB.
 - **Ports:** the app uses 8000 (API), 11434 (Ollama), 8188 (ComfyUI). In local mode it reuses an engine that already listens there and never stops one it didn't start. Don't start extra copies while the app runs.

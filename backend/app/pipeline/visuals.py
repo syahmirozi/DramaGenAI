@@ -247,7 +247,8 @@ def server_shot_prompt(shot: Shot, scene: Scene, chars: dict[str, Character], st
 
 
 async def _render_server_keyframe(project: Project, shot: Shot, scene: Scene, chars, rnd: int) -> tuple:
-    """Server mode keyframe: each person's sheet front view and the location plate as references."""
+    """Reference-model keyframe (server, or Qwen-Image-Edit here): each person's sheet front view and the
+    location plate (if a picture slot is left) as references."""
     from . import sheets
     pdir = storage.project_dir(project.id)
     refs, pics = [], {}
@@ -258,7 +259,7 @@ async def _render_server_keyframe(project: Project, shot: Shot, scene: Scene, ch
             refs.append(pdir / rel)
             pics[cid] = len(refs)
     plate_pic = None
-    if project.series_id and scene.location_id:
+    if project.series_id and scene.location_id and len(refs) < server_media.max_refs():
         loc = next((x for x in storage.load_series(project.series_id).locations if x.id == scene.location_id), None)
         plate = storage.series_dir(project.series_id) / loc.plate if loc and loc.plate else None
         if plate and plate.is_file():
@@ -283,7 +284,7 @@ async def _render_keyframe(project: Project, shot: Shot, scene: Scene, chars, co
                            rnd: int = 0, location_tags: Optional[dict] = None) -> tuple:
     """Render one keyframe; collages (stacked panels) are re-rolled right away, up to PANEL_RETRIES.
     Returns (rel, seed, problem); problem is set if the last try is still a collage."""
-    if settings_store.load().mode == "server":
+    if settings_store.ref_images(settings_store.load()):
         return await _render_server_keyframe(project, shot, scene, chars, rnd)
     faces, bodies, regions = _refs_for(chars, shot, scene, refs, project.style)
     prompt = shot_prompt(shot, scene, chars, project.style, lean=True,
@@ -327,7 +328,7 @@ async def generate_keyframes(project: Project, shot_ids: Optional[list[str]] = N
         await sheets.generate_sheets(project, sorted(looks_used), only_missing=True, comfy=comfy,
                                      progress=lambda m, p: progress(m, 0.1 * p))
     refs = {}
-    server = settings_store.load().mode == "server"  # references go with each request instead of to ComfyUI
+    server = settings_store.ref_images(settings_store.load())  # references go with each request instead of to ComfyUI
     for cid, lid in ([] if server else looks_used):
         look = sheets.look_of(chars[cid], lid)
         face = look.sheet.get("face") or (chars[cid].portrait if look.id == sheets.DEFAULT else None)

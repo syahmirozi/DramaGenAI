@@ -203,6 +203,83 @@ def cover(style_name: str, prompt: str, seed: int, prefix: str, refs: list[str],
     return g.nodes
 
 
+# Qwen-Image-Edit-2511 (GGUF): images from up to 3 reference pictures ("Picture 1..3" in the prompt), the
+# local twin of server mode's /images/edits. The text encoder finds its mmproj by name (ComfyUI-GGUF).
+QWEN_EDIT_UNET = "qwen-image-edit-2511-Q4_0.gguf"
+QWEN_EDIT_CLIP = "Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf"
+QWEN_EDIT_VAE = "qwen_image_vae.safetensors"
+QWEN_EDIT_LORA = "Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors"
+QWEN_EDIT_MAX_REFS = 3
+
+
+def qwen_edit(prompt: str, negative: str, seed: int, prefix: str, images: list[str], width: int, height: int,
+              steps: int = 4) -> dict:
+    """Qwen-Image-Edit-2511 + 4-step Lightning LoRA (cfg 1). `images`: uploaded references, Picture 1.. in order;
+    none = plain text-to-image."""
+    g = Graph()
+    unet = g.add("UnetLoaderGGUF", unet_name=QWEN_EDIT_UNET)
+    model = g.add("LoraLoaderModelOnly", model=out(unet), lora_name=QWEN_EDIT_LORA, strength_model=1.0)
+    model = g.add("ModelSamplingAuraFlow", model=out(model), shift=3.1)
+    model = g.add("CFGNorm", model=out(model), strength=1.0)
+    clip = g.add("CLIPLoaderGGUF", clip_name=QWEN_EDIT_CLIP, type="qwen_image")
+    vae = g.add("VAELoader", vae_name=QWEN_EDIT_VAE)
+    pics = {f"image{i}": out(g.add("LoadImage", image=name)) for i, name in enumerate(images[:QWEN_EDIT_MAX_REFS], 1)}
+    conds = []
+    for text in (prompt, negative):
+        c = g.add("TextEncodeQwenImageEditPlus", clip=out(clip), prompt=text, vae=out(vae), **pics)
+        conds.append(g.add("FluxKontextMultiReferenceLatentMethod", conditioning=out(c),
+                           reference_latents_method="index_timestep_zero"))
+    latent = g.add("EmptySD3LatentImage", width=width, height=height, batch_size=1)
+    ks = g.add("KSampler", model=out(model), positive=out(conds[0]), negative=out(conds[1]), latent_image=out(latent),
+               seed=seed, steps=steps, cfg=1.0, sampler_name="euler", scheduler="simple", denoise=1.0)
+    img = g.add("VAEDecode", samples=out(ks), vae=out(vae))
+    g.add("SaveImage", images=out(img), filename_prefix=prefix)
+    return g.nodes
+
+
+# Wan 2.1 VACE 14B (GGUF): the keyframe is pinned as frame 0 (control video = keyframe + grey frames, mask 0
+# then 1) and the people's sheet fronts, side by side, are the reference image that keeps faces and outfits.
+WAN_VACE_UNET = "Wan2.1_14B_VACE-Q4_K_S.gguf"
+WAN_VACE_LORA = "Wan21_T2V_14B_lightx2v_cfg_step_distill_lora_rank32.safetensors"
+
+
+def wan_vace(image: str, prompt: str, negative: str, seed: int, frames: int, prefix: str,
+             refs: Optional[list[str]] = None, width: int = 480, height: int = 864, steps: int = 6) -> dict:
+    g = Graph()
+    unet = g.add("UnetLoaderGGUF", unet_name=WAN_VACE_UNET)
+    model = g.add("LoraLoaderModelOnly", model=out(unet), lora_name=WAN_VACE_LORA, strength_model=1.0)
+    model = g.add("ModelSamplingSD3", model=out(model), shift=5.0)
+    clip = g.add("CLIPLoader", clip_name="umt5_xxl_fp8_e4m3fn_scaled.safetensors", type="wan", device="default")
+    vae = g.add("VAELoader", vae_name="wan_2.1_vae.safetensors")
+    pos = g.add("CLIPTextEncode", clip=out(clip), text=prompt)
+    neg = g.add("CLIPTextEncode", clip=out(clip), text=negative)
+    first = g.add("ImageScale", image=out(g.add("LoadImage", image=image)), upscale_method="lanczos",
+                  width=width, height=height, crop="center")
+    rest = g.add("EmptyImage", width=width, height=height, batch_size=frames - 1, color=0x7F7F7F)
+    control = g.add("ImageBatch", image1=out(first), image2=out(rest))
+    black = g.add("EmptyImage", width=width, height=height, batch_size=1, color=0)
+    white = g.add("EmptyImage", width=width, height=height, batch_size=frames - 1, color=0xFFFFFF)
+    mask = g.add("ImageToMask", image=out(g.add("ImageBatch", image1=out(black), image2=out(white))), channel="red")
+    extra = {}
+    if refs:
+        ref = g.add("LoadImage", image=refs[0])
+        for name in refs[1:3]:
+            ref = g.add("ImageStitch", image1=out(ref), image2=out(g.add("LoadImage", image=name)),
+                        direction="right", match_image_size=True, spacing_width=0, spacing_color="white")
+        extra["reference_image"] = out(g.add("ResizeAndPadImage", image=out(ref), target_width=width,
+                                             target_height=height, padding_color="white", interpolation="lanczos"))
+    vace = g.add("WanVaceToVideo", positive=out(pos), negative=out(neg), vae=out(vae), width=width, height=height,
+                 length=frames, batch_size=1, strength=1.0, control_video=out(control), control_masks=out(mask),
+                 **extra)
+    ks = g.add("KSampler", model=out(model), positive=out(vace, 0), negative=out(vace, 1), latent_image=out(vace, 2),
+               seed=seed, steps=steps, cfg=1.0, sampler_name="euler", scheduler="simple", denoise=1.0)
+    trim = g.add("TrimVideoLatent", samples=out(ks), trim_amount=out(vace, 3))
+    dec = g.add("VAEDecode", samples=out(trim), vae=out(vae))
+    vid = g.add("CreateVideo", images=out(dec), fps=16.0)
+    g.add("SaveVideo", video=out(vid), filename_prefix=prefix, format="mp4", codec="h264")
+    return g.nodes
+
+
 WAN14B_HIGH = "Wan2.2-I2V-A14B-HighNoise-Q4_K_S.gguf"
 WAN14B_LOW = "Wan2.2-I2V-A14B-LowNoise-Q4_K_S.gguf"
 WAN14B_LORA_HIGH = "wan2.2_i2v_lightx2v_4steps_lora_v1_high_noise.safetensors"
