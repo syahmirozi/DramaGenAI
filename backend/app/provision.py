@@ -138,10 +138,11 @@ def needed_groups(s: settings_store.Settings) -> list[str]:
     if not settings_store.on_pc(s.mode):
         return []
     lc = s.local
-    keys = ["nodes", "wan5b", "qwenedit" if lc.image_model == "qwen_edit" else "sdxl"]
-    keys += lc.video_sets if lc.video_sets is not None else [k for k in VIDEO_SETS if group_installed(k, s)]
+    # pipeline order: images and voices come before clips and sound, so they install first
+    keys = ["nodes", "qwenedit" if lc.image_model == "qwen_edit" else "sdxl", "wan5b"]
     if lc.voice_engine == "qwen3":
         keys.append("voices")
+    keys += lc.video_sets if lc.video_sets is not None else [k for k in VIDEO_SETS if group_installed(k, s)]
     if lc.music:
         keys.append("music")
     if lc.foley:
@@ -366,7 +367,7 @@ class Provisioner:
         async with self._lock:
             todo = [(g, i) for g, i in await missing(s, keys) if kinds is None or i[0] in kinds]
             if not todo:
-                if self.status.state != "failed":
+                if kinds is None and self.status.state != "failed":  # a partial pass (nodes) decides nothing
                     self.status.state = "done"
                 return self.status
             known = {x.id for x in self.status.items}
@@ -409,10 +410,14 @@ class Provisioner:
                                    if failed else "Everything is installed")
             return self.status
 
-    def start(self, s: settings_store.Settings, keys: Optional[list[str]] = None, after=None) -> None:
-        """Install in the background (startup screen / Settings poll the status); `after` runs when done."""
+    def start(self, s: settings_store.Settings, keys: Optional[list[str]] = None, after=None,
+              pending: bool = False) -> None:
+        """Install in the background (startup screen / Settings poll the status); `after` runs when done.
+        pending: something is missing, so callers see "installing" right away (not the last pass's "done")."""
         if self.task and not self.task.done():
             return
+        if pending:
+            self.status.state, self.status.message = "installing", "Checking models…"
 
         async def go():
             await self.install(s, keys=keys)

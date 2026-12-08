@@ -37,7 +37,7 @@ def test_each_mode_needs_its_own_groups():
     assert provision.needed_groups(s) == []
     s = settings_store.update(SettingsUpdate(mode="claude"))
     need = provision.needed_groups(s)
-    assert need[:3] == ["nodes", "wan5b", "sdxl"] and "ollama" not in need
+    assert need[:4] == ["nodes", "sdxl", "wan5b", "voices"] and "ollama" not in need
     assert {"voices", "music", "foley"} <= set(need)
     s = settings_store.update(SettingsUpdate(mode="local", local=s.local.model_copy(update={
         "image_model": "qwen_edit", "video_sets": ["vace"], "voice_engine": "kokoro", "music": False, "foley": False})))

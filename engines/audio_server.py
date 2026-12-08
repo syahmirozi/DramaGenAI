@@ -111,6 +111,12 @@ def _stretch(audio: np.ndarray, sr: int, speed: float) -> np.ndarray:
     return librosa.effects.time_stretch(audio.astype("float32"), rate=speed)
 
 
+def _max_tokens(text: str) -> int:
+    """12 Hz codec: ~12 steps per second of speech. Allow ~2.5 words/s plus slack so a run-on generation
+    (no end token) stops instead of rambling for minutes."""
+    return int(12 * (len(text.split()) / 2.0 + 6))
+
+
 def _speak(req: Speech) -> tuple[np.ndarray, int]:
     if req.model == "kokoro":
         return _kokoro_say(req.input, req.voice or "af_heart", req.speed)
@@ -123,7 +129,8 @@ def _speak(req: Speech) -> tuple[np.ndarray, int]:
     if req.model == "qwen3-tts-voicedesign":
         if not req.instructions:
             raise HTTPException(400, "VoiceDesign needs `instructions` (the voice description)")
-        wavs, sr = m.generate_voice_design(text=req.input, language=req.language, instruct=req.instructions)
+        wavs, sr = m.generate_voice_design(text=req.input, language=req.language, instruct=req.instructions,
+                                           max_new_tokens=_max_tokens(req.input))
     else:
         if not req.ref_audio:
             raise HTTPException(400, "Base (clone) needs `ref_audio` and `ref_text`")
@@ -131,7 +138,8 @@ def _speak(req: Speech) -> tuple[np.ndarray, int]:
         if key not in _prompts:
             _prompts[key] = m.create_voice_clone_prompt(ref_audio=_ref_audio(req.ref_audio), ref_text=req.ref_text,
                                                         x_vector_only_mode=not req.ref_text)
-        wavs, sr = m.generate_voice_clone(text=req.input, language=req.language, voice_clone_prompt=_prompts[key])
+        wavs, sr = m.generate_voice_clone(text=req.input, language=req.language, voice_clone_prompt=_prompts[key],
+                                          max_new_tokens=_max_tokens(req.input))
     return _stretch(np.asarray(wavs[0], dtype="float32"), sr, req.speed), sr
 
 

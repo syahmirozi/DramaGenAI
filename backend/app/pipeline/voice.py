@@ -68,14 +68,14 @@ async def generate_voices(project: Project, shot_ids: Optional[list[str]] = None
     tts_model = s.role("tts")[1] if server and s.role("tts") else ""
     want_clone = server_media.clones(tts_model) if server else s.local.voice_engine == "qwen3"
     local_clone = (not server and want_clone and audio_engine.CLONE in await audio_engine.models())
-    if (server and want_clone) or local_clone:
-        if await voice_sheets.ensure(project, speakers, progress=lambda m, p: progress(m, 0.2 * p)):
-            chars = char_map(project)  # samples were copied into the episode's characters
     if local_clone:  # Qwen3-TTS shares the GPU: ComfyUI (and Ollama) let go first
         from ..ollama_client import Ollama, free_comfy
         await free_comfy()
         if s.mode == "local":
             await Ollama().unload()
+    if (server and want_clone) or local_clone:
+        if await voice_sheets.ensure(project, speakers, progress=lambda m, p: progress(m, 0.2 * p)):
+            chars = char_map(project)  # samples were copied into the episode's characters
     kokoro_here = _kokoro_installed()
     for n, (shot, i, ln) in enumerate(lines):
         await progress(f"Voice {shot.id} line {i + 1}", 0.2 + 0.8 * n / max(1, len(lines)))

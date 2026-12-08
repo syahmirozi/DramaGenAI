@@ -162,9 +162,12 @@ class Runtime:
             if want:
                 # new ComfyUI nodes are installed before ComfyUI starts (pip can't replace loaded files)
                 await provisioner.install(s, kinds={"node"})
-                await asyncio.gather(*(self._start_engine(n, s) for n in want if n != "audio"),
+                # the audio engine starts now if installed (it serves whichever voice models are present)
+                await asyncio.gather(*(self._start_engine(n, s) for n in want),
                                      *([self.check_claude(s)] if mode == "claude" else []))
-                provisioner.start(s, after=lambda: self._start_engine("audio", settings_store.load()))
+                from .provision import missing
+                provisioner.start(s, after=lambda: self._start_engine("audio", settings_store.load()),
+                                  pending=bool(await missing(s)))
             self.started = True
             return await self.status(s)
 
@@ -185,7 +188,7 @@ class Runtime:
                 await self._start_engine("audio", s2)
         if nodes and "comfyui" in self.procs:  # pip can't replace files ComfyUI has loaded
             self.stop_engines({"comfyui"})
-        provisioner.start(s, keys=keys, after=after)
+        provisioner.start(s, keys=keys, after=after, pending=bool(todo))
         return provisioner.status
 
     async def status(self, s: Optional[settings_store.Settings] = None) -> RuntimeStatus:

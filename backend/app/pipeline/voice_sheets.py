@@ -52,6 +52,8 @@ async def design(owner: Owner, c: Character, engine: str, seed: Optional[int] = 
     with metrics.timed("voice_design", owner.id, model="local:qwen3-tts-voicedesign" if engine == "local"
                        else "server:voice", item=c.id, seed=seed):
         if engine == "local":
+            from ..ollama_client import free_comfy
+            await free_comfy()  # Qwen3-TTS needs the VRAM SDXL / video models may still hold
             await audio_engine.speech(base / rel, SAMPLE_TEXT, audio_engine.DESIGN, instructions=desc, seed=seed)
         else:
             await server_media.speech(SAMPLE_TEXT, "", base / rel, role="voice", task_type="VoiceDesign",

@@ -35,4 +35,4 @@ def _no_real_installs(monkeypatch, request):
     async def no_install(self, s, kinds=None, keys=None):
         return self.status
     monkeypatch.setattr(provision.Provisioner, "install", no_install)
-    monkeypatch.setattr(provision.Provisioner, "start", lambda self, s, keys=None, after=None: None)
+    monkeypatch.setattr(provision.Provisioner, "start", lambda self, s, keys=None, after=None, pending=False: None)
