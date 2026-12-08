@@ -34,6 +34,10 @@ flowchart TD
 | — | **Desktop app + local/server mode** | ✅ Built, server mode live-tested for video only | Tauri shell (`desktop/`), startup choice, child-process engines, every stage routed by mode (images/voices via vLLM-Omni), workspace folder setting. Needs image + TTS models deployed on a Spark to run server mode end to end |
 | — | **Claude + this PC mode** | ✅ Built, live-tested for script + keyframe check | Claude Code CLI writes scripts/series/tags and checks keyframes; ComfyUI (SDXL, Wan 2.2, LTX-2.3) + Kokoro on this PC, no Ollama. Models and effort in Settings |
 | — | Qwen-Image-Edit-2511 + Wan 2.1 VACE 14B on this PC | ✅ Built, live test pending | Image model setting (SDXL or Qwen-Edit with Picture 1–3 refs); `vace` video mode with sheet references |
+| — | **Startup check + installs** | ✅ Built, installer live-tested (audio engine venv, Qwen3-TTS models) | After the mode is picked: missing nodes/models/engine/Ollama models install with progress; Settings → Models on this PC |
+| — | **Voices: Qwen3-TTS voice sheets, Higgs TTS 3 on servers** | ✅ Built, live test pending | Designed voice per character + clone per line; Higgs emotion tags; Kokoro fallback |
+| — | **Music (ACE-Step 1.5) + Foley (HunyuanVideo-Foley)** | ✅ Built, live test pending | Sound stage; Foley under the dialogue, score unless music was uploaded |
+| — | **Data folder + multi-URL servers** | ✅ Built | Everything in a folder the user picks; one server entry per machine with a URL per vLLM port |
 | — | Video model upgrade | ✅ Done | Wan 2.2 14B + LTX-2.3 HQ added; comparison page |
 | — | Series + episodes | ✅ Built (needs API restart) | Series bible, storyline, shared characters, cover; episodes in `projects/<sid>/episodes/epNN/` |
 | — | Analytics + Publish pages, shadcn UI | ✅ Built (needs UI build + API restart) | Dock: Series · Analytics · Publish · Settings |
@@ -58,7 +62,9 @@ flowchart TD
 | Video default for new projects | `wan5b` | `schemas.ProjectCreate.video_mode` |
 | Cloud video budget | $5 per clips job (estimate checked before the first request) | Settings page / `data/settings.json` |
 | Keyframe IPAdapter start | 0.3 (0 caused stacked-panel collages) | `config.KF_REF_START` |
-| Voices | Kokoro-82M, 6 per gender handed out in cast order; narrator `bm_daniel` (in neither list) | `config.VOICES`, `config.NARRATOR_VOICE` |
+| Voices | Qwen3-TTS: one designed voice per character, cloned per line (`settings.local.voice_engine = qwen3`); Kokoro fallback, 6 per gender; narrator Kokoro `bm_daniel` | `voice_sheets.py`, `config.VOICES` |
+| Music / Foley | On (this PC only) | `settings.local.music`, `settings.local.foley` |
+| Data folder | Chosen on the startup screen / Settings (default: next to the app); projects can stay elsewhere via the projects folder | `home.py` |
 | Output | 1080×1920 @24, H.264 + AAC | `config.OUT_*` |
 
 ## Decisions made
@@ -81,6 +87,9 @@ flowchart TD
 | Cloud video | fal.ai as the aggregator (OpenArt has no public API), Replicate as a second provider; paid per clip, user opts in per project | 2026-10-22 |
 | Inference servers | The user's own OpenAI-compatible servers (2× DGX Spark, vLLM / vLLM-Omni) are a provider for scripts, keyframe checks and video; choose "this PC" or "server" per role; local Ollama must not idle when unused | 2026-12-07 |
 | Claude provider | Third mode: Claude Code CLI (user's login) for every text job + the keyframe check; images/video/voices stay on this PC. FastH3/MiniMax-H3 can't run locally (16 GB RAM) | 2026-12-08 |
+| Voices | Qwen3-TTS (Apache) as the main local engine; Higgs TTS 3 on the DGX Spark (best emotion, Boson creator licence: own channels OK with credit, not bundled in the installer); Kokoro fallback | 2026-12-08 |
+| Sound | ACE-Step 1.5 music + HunyuanVideo-Foley | 2026-12-08 |
+| Startup | Every start checks and installs what the chosen mode needs | 2026-12-08 |
 | Build mode | Ask "sub-agents or inline" before long tasks | User preference |
 
 **Why ChatGPT can't replace a video model's text encoder:** models like LTX (Gemma) and MiniMax-H3 (Qwen3-VL) read the encoder's *internal hidden states*, not text. Only the model's own encoder works there. ChatGPT can still write and polish the prompts.

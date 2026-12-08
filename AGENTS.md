@@ -11,6 +11,8 @@ An **AI short-drama generator** as a **desktop app** (Tauri): premise → script
 - **Claude + this PC (claude):** the Claude Code CLI (`claude -p`, the user's own login) writes scripts, series, tags and checks keyframes (it reads images); ComfyUI (images + local video models) and Kokoro run on the PC. Ollama never starts, so the GPU and RAM are free for ComfyUI.
 - **Inference server (server):** the user's vLLM / vLLM-Omni servers (2× DGX Spark on the LAN): one server + model per job (script, vision, image, tts) and video models switched on per server. Nothing heavy runs on the PC.
 
+After the choice, the app **checks and installs** everything that mode needs on this PC (`provision.py`, groups in `models_manifest.py`): ComfyUI nodes + models, the audio engine, Ollama models (local mode). Everything the app makes lives in the **data folder** the user picks (`home.py`; pointer `%APPDATA%\DramaGenAI\home.json`): `data/`, `logs/`, `projects/`, `engines/`.
+
 The React UI is phone-first and can also be served on the LAN (Settings → "Open on phones").
 
 ```mermaid
@@ -23,7 +25,7 @@ flowchart LR
   API -.claude mode: claude -p per request.-> CC[Claude Code CLI<br/>scripts, tags, keyframe check]
   API -.server mode.-> SRV[Inference servers<br/>vLLM / vLLM-Omni, e.g. DGX Spark<br/>chat, vision, /v1/images, /v1/audio/speech, /v1/videos]
   API -->|API-format workflows| CU[ComfyUI :8188<br/>SDXL, IPAdapter, Wan, LTX]
-  API --> TTS[Kokoro TTS<br/>in-process, CPU]
+  API -->|child process :8190| TTS[Audio engine<br/>own venv: Kokoro + Qwen3-TTS<br/>design + clone]
   API --> FF[ffmpeg assembly]
   API --> FS[(projects/&lt;id&gt;/project.json + media)]
 ```
@@ -35,9 +37,11 @@ flowchart LR
 | script | `script.py` | Ollama (or OpenAI); 2 schema-constrained calls (outline+beats → shot list) with issue-feedback retries | `Story` in project.json |
 | portraits (sheets) | `sheets.py` | LLM tags, then SDXL: face close-up → full-body front (face IPA) → back (outfit IPA) + side-by-side composite, per character look | `characters/<cid>_<look>_<view>_<seed>.png` |
 | keyframes | `visuals.py` | SDXL + per-person region prompts (tags) + IPAdapter face (sheet face) and outfit (sheet front) in strip masks, from 30% of the steps; collage check; qwen2.5vl QC incl. identity vs the sheet, retry ≤2 | `keyframes/<shot>_<seed>.png` |
-| voices | `voice.py` | Kokoro (CPU) | `audio/<shot>_<n>.wav` |
+| voice sheets | `voice_sheets.py` | Qwen3-TTS VoiceDesign from `voice_style` (audio engine) or the server's voice-design role; series level, copied into episodes | `characters/<cid>_voice_<seed>.wav` |
+| voices | `voice.py` | Clone every line from the sample: Qwen3-TTS Base (audio engine) or the server's clone TTS (Qwen3-TTS Base, **Higgs TTS 3** with `<|emotion:…|>` tags); else Kokoro / server speakers | `audio/<shot>_<n>.wav` |
+| sound | `sound.py` | ACE-Step 1.5 score per episode (unless music was uploaded); HunyuanVideo-Foley per clip (ComfyUI) | `music/score_<seed>.flac`, `sfx/<shot>_<seed>.flac` |
 | clips | `motion.py` | Video model from `VIDEO_MODELS` (see below) | `clips/<shot>_<model>_<seed>.mp4` |
-| assemble | `assemble.py` | ffmpeg: per-shot segments → concat → voice timeline + ASS subtitles + optional music | `output/<timestamp>.mp4` |
+| assemble | `assemble.py` | ffmpeg: per-shot segments → concat → voice timeline + Foley (under the dialogue) + ASS subtitles + music | `output/<timestamp>.mp4` |
 | all | `runner.py` | Fills in whatever is missing, then assembles | — |
 | series | `series.py` | Series bible (outline/extend), series portraits, cover; episode scripts with series context | `<sid>/series.json`, `characters/`, `covers/` |
 | edit | `../editor.py` | Edit list over the assembled cut's clean copy (`output/<ts>.clean.mp4` + `.captions.json`): per-clip segments (trim, speed via setpts/atempo, filter, freeze) → xfade/concat chain → ASS texts + re-timed captions | `output/edit_<ts>.mp4` (+ captions), becomes `publish.source` |
@@ -81,6 +85,10 @@ backend/app/
   comfy_client.py    upload / run / download / free
   ollama_client.py   chat_json with JSON-schema output; free_comfy()
   openai_client.py   same interface over Chat Completions (structured output, images for vision); also inference servers
+  provision.py       startup check + installs (resumable HF downloads, nodes, uv venv, Ollama pulls); CLI: python -m app.provision [group…]
+  models_manifest.py every installable group (data only; scripts/download_models.py reads it too)
+  home.py            data folder choice (pointer file), copies settings on switch, never moves projects
+  audio_engine.py    client for engines/audio_server.py (:8190, Kokoro + Qwen3-TTS, same API as vLLM-Omni speech)
   claude_client.py   same interface over the Claude Code CLI (`claude -p`, stream-json in/out, --json-schema, no tools/settings/session)
   llm.py             script writer + keyframe checker for the current mode; free_local() unloads Ollama (local mode only)
   runtime.py         startup choice (local/claude/server): starts/stops Ollama + ComfyUI as child processes, CLI + server checks
@@ -108,6 +116,7 @@ frontend/src/        React + Vite + TS + Tailwind v4 + shadcn/ui
   lib/               router.ts, jobs.tsx (live job context), utils.ts
 scripts/             build_desktop.ps1 (build.cmd), backend.spec (PyInstaller: backend + UI + prompts + ffmpeg, no Kokoro/torch),
                      model downloads, uninstall_services.ps1 (old services), smoke tests
+engines/             audio_server.py (runs in <data>/engines/audio/.venv, Python 3.10); the venv, uv and voice models are installed there (ignored)
 desktop/             Tauri v2 shell: src-tauri/ (Rust, starts the backend, stops it on close), splash/ (shown while it starts)
 docs/                guides (neowhite-hostname.md), PROJECT_OVERVIEW.md
 projects/            generated data (default workspace; Settings → Workspace folder) — never commit, never bulk-delete
@@ -152,7 +161,8 @@ cd frontend; npm run build
 powershell -ExecutionPolicy Bypass -File scripts\uninstall_services.ps1
 
 # models
-D:\ComfyUI\venv\Scripts\python.exe scripts\download_models.py [wan14b] [ltx23] [ltx23hq] [qwenedit] [vace]
+D:\ComfyUI\venv\Scripts\python.exe scripts\download_models.py [wan14b] [ltx23] [qwenedit] [vace] [music] [foley]
+cd backend; .venv\Scripts\python.exe -m app.provision [voices] [music] …   # what the startup check does (default: what the saved mode needs)
 
 # compare video models on the same shots
 cd backend; .venv\Scripts\python.exe -m app.compare <project_id> --shots s05,s06,s12 --models wan5b,wan14b,ltx23 --seconds 4
@@ -170,6 +180,8 @@ UI dev with hot reload: `cd frontend; npm run dev` → http://localhost:5173 (pr
 - **Every model follows the mode** (`settings_store.Settings.mode`, chosen at startup). Never call Ollama/ComfyUI/Kokoro or a server directly from a stage: go through `llm.script_llm()` / `llm.vision_llm()` / `llm.free_local()`, `server_media.image()` / `server_media.speech()`, and branch on `mode == "server"` for ComfyUI work (`settings_store.on_pc(mode)` = local or Claude mode: ComfyUI, Kokoro and local video models). In server mode Ollama and ComfyUI are not running; in Claude mode Ollama isn't. Never compare `mode == "local"` to mean "media on this PC".
 - **Claude mode** runs one `claude -p` per LLM request from an empty `data/claude_cwd` with `--tools "" --setting-sources ""` and `--no-session-persistence`. The login is the CLI's (subscription or its own API key); never pass or store a key. Retries are folded into one user turn (`claude_client.to_turn`).
 - **Local image model** (`settings.local.image_model`): `sdxl` (SDXL + IPAdapter) or `qwen_edit` (Qwen-Image-Edit-2511 Q4_0 GGUF + 4-step Lightning LoRA in ComfyUI, `workflows.qwen_edit`). `qwen_edit` takes the server-mode path (`settings_store.ref_images`): same prompts and reference chains, `server_media.image` renders them in ComfyUI, max 3 pictures per request (the plate is dropped when 3 people fill them).
+- **GPU sharing with audio:** Qwen3-TTS runs in the audio engine; `llm.free_local()` also calls its `/free` before ComfyUI work, and `voice.py` frees ComfyUI (and Ollama) before cloning lines. Kokoro is CPU.
+- **Tests never install:** `conftest._no_real_installs` stubs `Provisioner.install/start` (except in `test_provision.py`).
 - **Server mode images** use reference editing: people's sheet views and the location plate are uploaded as "Picture 1..N" and named that way in the prompt (`visuals.server_shot_prompt`, `sheets.server_view_prompt`).
 - **16 GB RAM:** keep big models at ≤Q4 GGUF and prefer GGUF text encoders. LTX-2.5 and MiniMax-H3 do not fit until RAM is ≥32 GB.
 - **Ports:** the app uses 8000 (API), 11434 (Ollama), 8188 (ComfyUI). In local mode it reuses an engine that already listens there and never stops one it didn't start. Don't start extra copies while the app runs.

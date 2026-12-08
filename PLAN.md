@@ -290,6 +290,15 @@ The user has two DGX Sparks running vLLM / vLLM-Omni on the LAN (first one: `htt
 | Script, 45 s target (outline + shot list) | 29 s, 13 shots, both passes valid on the first try, ~$0.06 list price |
 | Keyframe check, frame + 2 reference sheets | 7 s, flagged an off-model outfit, ~$0.03 list price |
 
+## 7m. Local reference models, voices, sound, startup installs (2026-12-08/09)
+
+- **Qwen-Image-Edit-2511** (Q4_0 GGUF + Qwen2.5-VL Q4 GGUF encoder + 4-step Lightning) as the alternative local image model (`settings.local.image_model`), on the server-mode reference path (max 3 pictures). **Wan 2.1 VACE 14B** (Q4_K_S + lightx2v) as video mode `vace`: keyframe pinned as frame 0, sheet fronts stitched as the reference image.
+- **Data folder** (`home.py`), **multi-URL servers** (one model per vLLM port; each model remembers its URL).
+- **Startup check + installs** (`provision.py`): groups in `models_manifest.py`; resumable HF downloads (`.part` + Range), ComfyUI nodes (git + pip in the ComfyUI venv, before ComfyUI starts), the audio engine via uv (Python 3.10 + torch cu128 + Kokoro + qwen-tts 0.1.1, which pins transformers 4.57 — hence its own venv), Ollama pulls.
+- **Voices:** `voice_style` from the script LLM → Qwen3-TTS VoiceDesign sample per character → Qwen3-TTS Base clone per line. Server mode: optional voice-design role + clone TTS; Higgs TTS 3 gets `<|emotion:x|><|style:y|>` from the line's emotion. vLLM-Omni clone fields: `task_type`, `ref_audio` (data URL), `ref_text`.
+- **Sound stage:** ACE-Step 1.5 turbo AIO (template settings: shift 3, 8 steps, cfg 1) score; HunyuanVideo-Foley fp8 via phazei's nodes, speech/music in the negative prompt, mixed at 0.5 under dialogue (1.6) over music (0.12).
+- Found: the torch cu128 wheel download timed out once on this connection; uv now gets a 600 s timeout + retries.
+
 ## 8. Decisions
 
 | Topic | Decision |
