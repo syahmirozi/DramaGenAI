@@ -205,11 +205,40 @@ def cover(style_name: str, prompt: str, seed: int, prefix: str, refs: list[str],
 
 # Qwen-Image-Edit-2511 (GGUF): images from up to 3 reference pictures ("Picture 1..3" in the prompt), the
 # local twin of server mode's /images/edits. The text encoder finds its mmproj by name (ComfyUI-GGUF).
-QWEN_EDIT_UNET = "qwen-image-edit-2511-Q4_0.gguf"
+QWEN_EDIT_UNET = "qwen-image-edit-2511-Q3_K_S.gguf"     # 9.3 GB: fits a 12 GB card without offload
+QWEN_EDIT_UNET_HQ = "qwen-image-edit-2511-Q4_0.gguf"     # 11.9 GB: only with >= 24 GB RAM (else it pages)
 QWEN_EDIT_CLIP = "Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf"
 QWEN_EDIT_VAE = "qwen_image_vae.safetensors"
 QWEN_EDIT_LORA = "Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors"
 QWEN_EDIT_MAX_REFS = 3
+QWEN_REF_MP = 0.3   # reference latent size per picture
+
+
+def total_ram_gb() -> float:
+    """Physical RAM (16 when it can't be told)."""
+    try:
+        import ctypes
+
+        class MemStatus(ctypes.Structure):
+            _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
+                        ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                        ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                        ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+                        ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+        st = MemStatus()
+        st.dwLength = ctypes.sizeof(MemStatus)
+        ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st))
+        return st.ullTotalPhys / 1e9
+    except Exception:
+        return 16.0
+
+
+def qwen_edit_unet() -> str:
+    """Q4_0 when the PC has the RAM for it (and the file), else Q3_K_S. With 16 GB, Q4_0 + its text encoder
+    paged so hard that one 4-step image didn't finish its first step in 10 minutes."""
+    ram_gb = total_ram_gb()
+    hq = config.COMFY_MODELS_DIR / "unet" / QWEN_EDIT_UNET_HQ
+    return QWEN_EDIT_UNET_HQ if ram_gb >= 24 and hq.is_file() else QWEN_EDIT_UNET
 
 
 def qwen_edit(prompt: str, negative: str, seed: int, prefix: str, images: list[str], width: int, height: int,
@@ -217,18 +246,26 @@ def qwen_edit(prompt: str, negative: str, seed: int, prefix: str, images: list[s
     """Qwen-Image-Edit-2511 + 4-step Lightning LoRA (cfg 1). `images`: uploaded references, Picture 1.. in order;
     none = plain text-to-image."""
     g = Graph()
-    unet = g.add("UnetLoaderGGUF", unet_name=QWEN_EDIT_UNET)
+    unet = g.add("UnetLoaderGGUF", unet_name=qwen_edit_unet())
     model = g.add("LoraLoaderModelOnly", model=out(unet), lora_name=QWEN_EDIT_LORA, strength_model=1.0)
     model = g.add("ModelSamplingAuraFlow", model=out(model), shift=3.1)
     model = g.add("CFGNorm", model=out(model), strength=1.0)
     clip = g.add("CLIPLoaderGGUF", clip_name=QWEN_EDIT_CLIP, type="qwen_image")
     vae = g.add("VAELoader", vae_name=QWEN_EDIT_VAE)
-    pics = {f"image{i}": out(g.add("LoadImage", image=name)) for i, name in enumerate(images[:QWEN_EDIT_MAX_REFS], 1)}
-    conds = []
-    for text in (prompt, negative):
-        c = g.add("TextEncodeQwenImageEditPlus", clip=out(clip), prompt=text, vae=out(vae), **pics)
-        conds.append(g.add("FluxKontextMultiReferenceLatentMethod", conditioning=out(c),
-                           reference_latents_method="index_timestep_zero"))
+    loads = [g.add("LoadImage", image=name) for name in images[:QWEN_EDIT_MAX_REFS]]
+    pics = {f"image{i}": out(n) for i, n in enumerate(loads, 1)}
+    # The text encoder sees every picture (identity, "Picture n"). The reference latents go in small:
+    # the edit node would scale each to ~1 MP, which on a 12 GB card (3 refs + the frame) takes many
+    # minutes per step; ~0.3 MP each keeps faces and outfits.
+    pos = g.add("TextEncodeQwenImageEditPlus", clip=out(clip), prompt=prompt, **pics)
+    for n in loads:
+        small = g.add("ImageScaleToTotalPixels", image=out(n), upscale_method="lanczos", megapixels=QWEN_REF_MP,
+                      resolution_steps=16)
+        pos = g.add("ReferenceLatent", conditioning=out(pos), latent=out(g.add("VAEEncode", pixels=out(small),
+                                                                               vae=out(vae))))
+    neg = g.add("TextEncodeQwenImageEditPlus", clip=out(clip), prompt=negative)  # ignored at cfg 1
+    conds = [g.add("FluxKontextMultiReferenceLatentMethod", conditioning=out(c),
+                   reference_latents_method="index_timestep_zero") for c in (pos, neg)]
     latent = g.add("EmptySD3LatentImage", width=width, height=height, batch_size=1)
     ks = g.add("KSampler", model=out(model), positive=out(conds[0]), negative=out(conds[1]), latent_image=out(latent),
                seed=seed, steps=steps, cfg=1.0, sampler_name="euler", scheduler="simple", denoise=1.0)

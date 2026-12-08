@@ -242,6 +242,10 @@ async def download(url: str, dest: Path, st: ItemStatus, headers: Optional[dict]
             await asyncio.sleep(min(60, 5 * attempt))
     else:
         raise RuntimeError(f"download failed after {tries} tries")
+    size = part.stat().st_size
+    if st.total_bytes and size != st.total_bytes:  # e.g. two writers appended to the same .part
+        part.unlink()
+        raise RuntimeError(f"size mismatch ({size} != {st.total_bytes} bytes): partial file removed, try again")
     part.replace(dest)
     st.error = None
 

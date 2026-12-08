@@ -26,7 +26,8 @@ from .provision import SetupStatus, audio_models, audio_python, provisioner
 
 log = logging.getLogger(__name__)
 
-START_TIMEOUT_S = {"ollama": 60, "comfyui": 240, "audio": 180}  # ComfyUI/audio import torch first
+# ComfyUI imports torch + custom nodes (Manager fetches lists) and can take minutes when RAM is tight
+START_TIMEOUT_S = {"ollama": 60, "comfyui": 600, "audio": 240}
 AUDIO_URL = os.environ.get("AUDIO_URL", "http://127.0.0.1:8190")
 # engines each mode runs on this PC (server mode: none)
 MODE_ENGINES = {"local": ("ollama", "comfyui", "audio"), "claude": ("comfyui", "audio"), "server": ()}
@@ -104,7 +105,9 @@ class Runtime:
     async def _start_engine(self, name: str, s: settings_store.Settings) -> None:
         st = self.engines[name]
         p = self.procs.get(name)
-        if p and p.poll() is None:
+        if p and p.poll() is None:  # our child is alive: it may have answered after a slow start
+            if st.state != "running" and await _up(_engine_url(name)):
+                st.state, st.error = "running", None
             return
         if await _up(_engine_url(name)):  # already running (started by hand): use it, never stop it
             st.state, st.pid, st.error = "external", None, None

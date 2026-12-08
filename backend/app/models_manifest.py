@@ -41,8 +41,8 @@ GROUPS: dict[str, Group] = {g.key: g for g in [
         ("hf", "h94/IP-Adapter", "sdxl_models/ip-adapter-plus_sdxl_vit-h.safetensors", "ipadapter", "ip-adapter-plus_sdxl_vit-h.safetensors"),
         ("hf", "h94/IP-Adapter", "sdxl_models/ip-adapter-plus-face_sdxl_vit-h.safetensors", "ipadapter", "ip-adapter-plus-face_sdxl_vit-h.safetensors"),
     ), hint="fast; faces and outfits through IPAdapter"),
-    Group("qwenedit", "Qwen-Image-Edit-2511 (images from references)", 18.0, (
-        ("hf", "unsloth/Qwen-Image-Edit-2511-GGUF", "qwen-image-edit-2511-Q4_0.gguf", "unet", "qwen-image-edit-2511-Q4_0.gguf"),
+    Group("qwenedit", "Qwen-Image-Edit-2511 (images from references)", 15.5, (
+        ("hf", "unsloth/Qwen-Image-Edit-2511-GGUF", "qwen-image-edit-2511-Q3_K_S.gguf", "unet", "qwen-image-edit-2511-Q3_K_S.gguf"),
         ("hf", "unsloth/Qwen2.5-VL-7B-Instruct-GGUF", "Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf", "text_encoders", "Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf"),
         # ComfyUI-GGUF finds the mmproj by name: it must start with the text encoder's name
         ("hf", "unsloth/Qwen2.5-VL-7B-Instruct-GGUF", "mmproj-F16.gguf", "text_encoders", "Qwen2.5-VL-7B-Instruct-mmproj-F16.gguf"),
