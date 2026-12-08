@@ -81,4 +81,4 @@ VOICES = {
     "female": ["af_heart", "af_bella", "af_nicole", "af_sarah", "bf_emma", "af_sky"],
     "male": ["am_michael", "am_adam", "am_fenrir", "bm_george", "am_puck", "bm_lewis"],
 }
-NARRATOR_VOICE = "am_michael"
+NARRATOR_VOICE = "bm_daniel"   # in neither list, so the narrator never sounds like a character

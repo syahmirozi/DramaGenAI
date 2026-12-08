@@ -58,7 +58,7 @@ flowchart TD
 | Video default for new projects | `wan5b` | `schemas.ProjectCreate.video_mode` |
 | Cloud video budget | $5 per clips job (estimate checked before the first request) | Settings page / `data/settings.json` |
 | Keyframe IPAdapter start | 0.3 (0 caused stacked-panel collages) | `config.KF_REF_START` |
-| Voices | Kokoro, assigned by gender | `config.VOICES` |
+| Voices | Kokoro-82M, 6 per gender handed out in cast order; narrator `bm_daniel` (in neither list) | `config.VOICES`, `config.NARRATOR_VOICE` |
 | Output | 1080×1920 @24, H.264 + AAC | `config.OUT_*` |
 
 ## Decisions made
