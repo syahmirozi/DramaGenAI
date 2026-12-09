@@ -1,14 +1,15 @@
 // Settings card: where models run (switch mode = restart the runtime), the startup question, LAN access,
 // the workspace folder, where the local engines are installed and (Claude mode) the Claude Code models.
 import { useState } from "react";
-import { Cpu, FolderOpen, LoaderCircle, Server, Sparkles, TriangleAlert } from "lucide-react";
-import { api, claudeText, LocalEngines, Mode, onPc, onServer, RuntimeStatus, Settings, SettingsUpdate } from "@/api";
+import { Cpu, FolderOpen, LoaderCircle, ScanSearch, Server, Sparkles, TriangleAlert } from "lucide-react";
+import { api, claudeText, ComfyFound, LocalEngines, Mode, onPc, onServer, RuntimeStatus, Settings, SettingsUpdate } from "@/api";
 import { ConfirmButton, errText, Field } from "@/components/series/shared";
 import { ClaudeCard } from "@/components/settings/ClaudeCard";
 import { DataFolderField } from "@/components/settings/DataFolderField";
 import { ServerNeedsDialog } from "@/components/settings/ServerNeedsDialog";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -33,6 +34,7 @@ export function RuntimeCard({ s, rt, onSaved, onRuntime }: {
   const [err, setErr] = useState<string | null>(null);
   const [ws, setWs] = useState(s.workspace ?? "");
   const [local, setLocal] = useState<LocalEngines>(s.local);
+  const [found, setFound] = useState<ComfyFound[] | null>(null);
   const run = async (what: string, fn: () => Promise<void>) => {
     setBusy(what); setErr(null);
     try { await fn(); } catch (e) { setErr(errText(e)); } finally { setBusy(null); }
@@ -108,7 +110,27 @@ export function RuntimeCard({ s, rt, onSaved, onRuntime }: {
           <>
             <Separator />
             <form className="grid gap-3" onSubmit={(e) => { e.preventDefault(); save({ local }, "local"); }}>
-              <span className="text-sm font-medium">This PC's engines</span>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-sm font-medium">This PC's engines</span>
+                <Button type="button" size="xs" variant="outline" className="ml-auto" disabled={!!busy}
+                  onClick={() => run("detect", async () => setFound(await api.detectComfy()))}>
+                  {busy === "detect" ? <LoaderCircle className="animate-spin" /> : <ScanSearch />} Find ComfyUI
+                </Button>
+              </div>
+              {found && (found.length === 0
+                ? <p className="text-xs text-muted-foreground">No ComfyUI found: install it, or start ComfyUI Desktop and press Find again.</p>
+                : <div className="grid gap-1.5">
+                    {found.map((f) => (
+                      <div key={f.url ?? f.dir} className="flex items-center gap-2 text-xs">
+                        <Badge variant="secondary">{f.kind}</Badge>
+                        <span className="min-w-0 flex-1 truncate font-mono">{f.url ?? f.dir}</span>
+                        <Button type="button" size="xs" variant="outline" disabled={!!busy} onClick={() => {
+                          const next = f.url ? { ...local, comfy_url: f.url } : { ...local, comfy_dir: f.dir!, comfy_python: f.python! };
+                          setLocal(next); save({ local: next }, "local"); setFound(null);
+                        }}>Use</Button>
+                      </div>
+                    ))}
+                  </div>)}
               <Field label="Image model (sheets, keyframes, plates, cover)" htmlFor="rt-img"
                 hint={local.image_model === "qwen_edit"
                   ? "Qwen-Image-Edit-2511: people's sheets and the location plate go in as Picture 1–3. Slower, closer likeness."

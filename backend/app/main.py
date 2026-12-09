@@ -94,6 +94,13 @@ async def runtime_start(data: RuntimeStart):
         raise HTTPException(400, str(exc))
 
 
+@app.get("/api/comfy/detect")
+async def comfy_detect_route():
+    """ComfyUI installs on this PC: running ones (any kind, by URL) and folders with main.py + Python."""
+    from . import comfy_detect
+    return await comfy_detect.detect()
+
+
 @app.get("/api/servers/needs")
 def servers_needs():
     """Server modes: each job's model on the servers (ok / pick one a server lists / missing: the serve

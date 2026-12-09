@@ -152,6 +152,8 @@ export type Mode = "local" | "server" | "claude" | "claude_server";
 export const onPc = (m?: Mode) => m === "local" || m === "claude";
 export const onServer = (m?: Mode) => m === "server" || m === "claude_server";
 export const claudeText = (m?: Mode) => m === "claude" || m === "claude_server";
+/** GET /api/comfy/detect: ComfyUI on this PC (running ones by URL, installs with main.py + Python). */
+export interface ComfyFound { kind: "running" | "git" | "portable" | "desktop" | "comfy-cli"; dir?: string | null; python?: string | null; url?: string | null }
 /** GET /api/servers/needs: each server job of the mode, and the serve command when a model is missing. */
 export interface ServerNeed {
   role: string; label: string; required: boolean; state: "ok" | "pick" | "missing" | "stale";
@@ -336,6 +338,7 @@ export const api = {
   settings_put: (data: SettingsUpdate) => req<Settings>("PUT", "/api/settings", data),
   videoModels: () => req<VideoModeInfo[]>("GET", "/api/video-models"),
   testServer: (id: string) => req<ServerTest>("POST", `/api/settings/servers/${encodeURIComponent(id)}/test`),
+  detectComfy: () => req<ComfyFound[]>("GET", "/api/comfy/detect"),
   serverNeeds: () => req<ServerNeed[]>("GET", "/api/servers/needs"),
   setup: () => req<{ status: SetupStatus; groups: ModelGroup[] }>("GET", "/api/setup"),
   install: (groups?: string[]) => req<SetupStatus>("POST", "/api/setup/install", { groups: groups ?? null }),

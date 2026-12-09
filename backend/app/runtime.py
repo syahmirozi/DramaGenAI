@@ -196,6 +196,8 @@ class Runtime:
             self.stop_engines(set(self.engines) - set(want))  # e.g. Claude mode: Ollama would only hold RAM
             if settings_store.claude_text(mode) and not want:  # Claude + server: only the CLI to check
                 await self.check_claude(s)
+            if "comfyui" in want:
+                s = await self.find_comfy(s)
             if want:
                 # new ComfyUI nodes are installed before ComfyUI starts (pip can't replace loaded files)
                 await provisioner.install(s, kinds={"node"})
@@ -207,6 +209,25 @@ class Runtime:
                                   pending=bool(await missing(s)))
             self.started = True
             return await self.status(s)
+
+    async def find_comfy(self, s: settings_store.Settings) -> settings_store.Settings:
+        """The configured ComfyUI isn't there (another PC, ComfyUI Desktop, portable): use one found on this PC
+        (a running one first) and remember it in Settings."""
+        from . import comfy_detect, provision
+        await provision.discover_comfy()
+        if not provision.comfy_problem(s):
+            return s
+        found = await comfy_detect.detect()
+        if not found:
+            return s
+        pick = found[0]
+        local = s.local.model_copy(update={"comfy_url": pick.url} if pick.url else
+                                   {"comfy_dir": pick.dir, "comfy_python": pick.python})
+        s = settings_store.update(settings_store.SettingsUpdate(local=local))
+        apply_comfy_url(s)
+        await provision.discover_comfy()
+        log.info("ComfyUI found: %s", pick.url or pick.dir)
+        return s
 
     async def install(self, keys: Optional[list[str]] = None) -> SetupStatus:
         """Settings → Install: missing items of these groups (default: what the mode needs), in the

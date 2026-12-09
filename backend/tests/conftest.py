@@ -59,8 +59,14 @@ def _no_real_engines(monkeypatch):
     work. Point every engine URL at a closed port, so a test that forgets a fake fails fast instead."""
     from app import comfy_client, ollama_client, provision, runtime
     monkeypatch.setattr(provision, "_layout", None)  # no ComfyUI folders learned from a real ComfyUI
+    from app import comfy_detect
+
+    async def nothing_found():
+        return []
+    monkeypatch.setattr(comfy_detect, "detect", nothing_found)  # never adopt this PC's real ComfyUI
     comfy, ollama, audio = "http://127.0.0.1:9", "http://127.0.0.1:7", "http://127.0.0.1:13"  # closed ports
     monkeypatch.setattr(config, "COMFY_URL", comfy)
+    monkeypatch.setenv("COMFY_URL", comfy)  # the ComfyUI URL setting (default :8188) never wins over this
     monkeypatch.setattr(config, "OLLAMA_URL", ollama)
     monkeypatch.setattr(comfy_client.Comfy.__init__, "__defaults__", (comfy, 1.5))
     monkeypatch.setattr(ollama_client.Ollama.__init__, "__defaults__",
