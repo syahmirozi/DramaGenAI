@@ -91,7 +91,10 @@ class OpenAIChat:
             raise RuntimeError(f"{self.name} unreachable ({self.base_url}): {type(exc).__name__} {exc}"[:500]) from exc
         if r.status_code != 200:
             raise RuntimeError(f"{self.name} {r.status_code}: {_error_text(r)}")
-        ids = [m["id"] for m in r.json().get("data", [])]
+        data = r.json().get("data", [])
+        if isinstance(data, dict):  # ACE-Step's API server: {"data": {"models": [{"name": …}]}}
+            data = [{"id": m["name"]} for m in data.get("models", [])]
+        ids = [m["id"] for m in data]
         if chat_only is None:
             chat_only = "api.openai.com" in self.base_url
         if not chat_only:

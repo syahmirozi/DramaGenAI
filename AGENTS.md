@@ -40,7 +40,7 @@ flowchart LR
 | keyframes | `visuals.py` | SDXL + per-person region prompts (tags) + IPAdapter face (sheet face) and outfit (sheet front) in strip masks, from 30% of the steps; collage check; qwen2.5vl QC incl. identity vs the sheet, retry ≤2 | `keyframes/<shot>_<seed>.png` |
 | voice sheets | `voice_sheets.py` | Qwen3-TTS VoiceDesign from `voice_style` (audio engine) or the server's voice-design role; series level, copied into episodes | `characters/<cid>_voice_<seed>.wav` |
 | voices | `voice.py` | Clone every line from the sample: Qwen3-TTS Base (audio engine) or the server's clone TTS (Qwen3-TTS Base, **Higgs TTS 3** with `<|emotion:…|>` tags); else Kokoro / server speakers | `audio/<shot>_<n>.wav` |
-| sound | `sound.py` | ACE-Step 1.5 score per episode (unless music was uploaded); HunyuanVideo-Foley per clip (ComfyUI) | `music/score_<seed>.flac`, `sfx/<shot>_<seed>.flac` |
+| sound | `sound.py` | ACE-Step 1.5 score per episode (unless music was uploaded): ComfyUI on this PC, or the optional server "music" role (ACE-Step's own API server); HunyuanVideo-Foley per clip (ComfyUI, this PC only) | `music/score_<seed>.flac`, `sfx/<shot>_<seed>.flac` |
 | clips | `motion.py` | Video model from `VIDEO_MODELS` (see below) | `clips/<shot>_<model>_<seed>.mp4` |
 | assemble | `assemble.py` | ffmpeg: per-shot segments → concat → voice timeline + Foley (under the dialogue) + ASS subtitles + music | `output/<timestamp>.mp4` |
 | all | `runner.py` | Fills in whatever is missing, then assembles | — |
@@ -95,7 +95,7 @@ backend/app/
   claude_client.py   same interface over the Claude Code CLI (`claude -p`, stream-json in/out, --json-schema, no tools/settings/session)
   llm.py             script writer + keyframe checker for the current mode; free_local() unloads Ollama (local mode only)
   runtime.py         startup choice (local/claude/server): starts/stops Ollama + ComfyUI as child processes, CLI + server checks
-  server_media.py    server mode images (/v1/images/generations, /v1/images/edits with references) and voices (/v1/audio/speech)
+  server_media.py    server mode images (/v1/images/generations, /v1/images/edits with references) and voices (/v1/audio/speech); music via ACE-Step's API server (/release_task, /query_result)
   desktop.py         entry point the Tauri shell runs (python -m app.desktop, or the frozen dramagen-backend.exe): uvicorn on :8000
   cloud_video.py     fal.ai / Replicate image-to-video: catalogue, request mapping, queue polling, download
   settings_store.py  data/settings.json (mode, server roles + voices, servers, local engine paths, workspace, keys — never returned)

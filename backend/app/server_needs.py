@@ -4,7 +4,7 @@ vLLM / vLLM-Omni can't download or load a model through its HTTP API: each model
 `vllm serve … --omni` process, started on the server. So the app can't install server models; it lists
 each job the mode needs, whether a tested server already serves a fitting model (then: pick it), and the
 serve command to run on the server otherwise. Commands come from the vLLM-Omni docs (2026-12); the
-Qwen-Image-Edit one isn't documented there yet and says so.
+Qwen-Image-Edit one isn't documented there yet and says so. Music is ACE-Step 1.5's own API server (not vLLM).
 """
 from __future__ import annotations
 
@@ -58,6 +58,11 @@ CATALOG: dict[str, list[Suggestion]] = {
     "voice": [Suggestion(model="Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign", note="designs one voice per character",
                          command="vllm serve Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign --deploy-config "
                                  f"vllm_omni/deploy/qwen3_tts.yaml --omni --port 8091 --trust-remote-code {TTS_OVERRIDES}")],
+    "music": [Suggestion(model="acestep-v15-turbo", note="ACE-Step 1.5 score per episode (~8 GB); its own API server, "
+                         "not vLLM. Add the URL as http://<spark>:8005/v1",
+                         command="git clone https://github.com/ace-step/ACE-Step-1.5 && cd ACE-Step-1.5 && uv sync && "
+                                 "ACESTEP_API_HOST=0.0.0.0 ACESTEP_API_PORT=8005 ACESTEP_INIT_LLM=false "
+                                 "uv run python -m acestep.api_server")],
     "video": [Suggestion(model="MiniMaxAI/MiniMax-H3", note="video with sound from references (Ref2VA); already on Spark 1",
                          command="vllm serve MiniMaxAI/MiniMax-H3 --omni --port 8000", documented=False)],
 }
@@ -67,6 +72,7 @@ FITS = {
     "image": re.compile(r"image|flux|z-image|sdxl|stable-diffusion", re.I),
     "tts": re.compile(r"tts|higgs|speech|voxtral|cosyvoice|chatterbox|fish|voxcpm|omnivoice|gepard", re.I),
     "voice": re.compile(r"voicedesign", re.I),
+    "music": re.compile(r"ace-?step|music|song", re.I),
     "vision": re.compile(r"vl\b|vl-|vision|omni|gemma-3|llava|pixtral", re.I),
     "video": re.compile(r"h3|wan|ltx|hunyuan.?video|video|cogvideo", re.I),
 }
@@ -87,13 +93,13 @@ def _candidates(s: Settings, role: str) -> list[str]:
 
 
 def needs(s: Optional[Settings] = None) -> list[Need]:
-    """Every server job of the current mode (plus the optional voice design) with its state."""
+    """Every server job of the current mode (plus the optional voice design and music) with its state."""
     s = s or settings_store.load()
     if not settings_store.on_server(s.mode):
         return []
     out: list[Need] = []
     required = settings_store.required_roles(s.mode)
-    for role in (*required, "voice"):
+    for role in (*required, "voice", "music"):
         got = s.role(role)
         cands = _candidates(s, role)
         if got and (not got[0].models or got[1] in got[0].models):

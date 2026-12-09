@@ -28,10 +28,10 @@ SETTINGS_PATH = config.DATA_DIR / "settings.json"
 Mode = Literal["local", "server", "claude", "claude_server"]
 MODE_LABELS = {"local": "This PC", "server": "Inference server", "claude": "Claude + this PC",
                "claude_server": "Claude + server"}
-Role = Literal["script", "vision", "image", "tts", "voice"]
+Role = Literal["script", "vision", "image", "tts", "voice", "music"]
 ROLES: tuple[Role, ...] = ("script", "vision", "image", "tts")   # required in server mode
 ROLE_LABELS = {"script": "scripts + tags", "vision": "keyframe check", "image": "images", "tts": "voices",
-               "voice": "voice design (optional)"}
+               "voice": "voice design (optional)", "music": "music score (optional)"}
 CloudProvider = Literal["fal", "replicate"]
 CLOUD_ENV = {"fal": "FAL_KEY", "replicate": "REPLICATE_API_TOKEN"}  # used when no key is saved
 

@@ -166,13 +166,14 @@ export interface ClaudeCode { exe?: string | null; model: string; vision_model: 
 export interface ClaudeStatus { found: boolean; logged_in: boolean; method?: string | null; version?: string | null; error?: string | null }
 /** POST /api/settings/claude/test: CLI status + per model null (answered) or the error. */
 export interface ClaudeTest extends ClaudeStatus { models: Record<string, string | null> }
-export type Role = "script" | "vision" | "image" | "tts" | "voice";
+export type Role = "script" | "vision" | "image" | "tts" | "voice" | "music";
 export const ROLES: { key: Role; label: string; hint: string }[] = [
   { key: "script", label: "Scripts + tags", hint: "chat model" },
   { key: "vision", label: "Keyframe check", hint: "vision chat model (e.g. Qwen2.5-VL)" },
   { key: "image", label: "Images", hint: "image model with reference editing (e.g. Qwen-Image-Edit, FLUX.2)" },
   { key: "tts", label: "Voices", hint: "TTS; a cloning model (Higgs TTS 3, Qwen3-TTS Base) speaks in each character's designed voice" },
   { key: "voice", label: "Voice design (optional)", hint: "Qwen3-TTS VoiceDesign: makes each character's voice sample once" },
+  { key: "music", label: "Music score (optional)", hint: "ACE-Step 1.5 API server: one instrumental score per episode (unless you upload music)" },
 ];
 export interface RoleRef { server: string; model: string }
 export interface Voices { female: string[]; male: string[]; narrator?: string | null }

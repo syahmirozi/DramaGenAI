@@ -322,6 +322,8 @@ After the crash (WMI recovered on its own), Qwen-Image-Edit Q3_K_S with 0.3 MP r
 
 **EP1 finished end to end (Claude + this PC):** 33.4 s, 1080×1920, voices + Foley + ACE-Step score + subtitles (mean −22 dB, peak −0.5 dB). VACE clips 476–814 s each (9 clips ≈ 90 min), Foley ~40 s per clip warm (first 404 s), score 94 s, assembly ~1 min. Characters hold across shots; Maya reads much younger than 26 (her Qwen sheet already did), one shot puts the phone in the wrong hand, the skyline is Shanghai.
 
+**Server music (2026-12-09):** optional "music" role for the server modes: ACE-Step 1.5's own API server (not vLLM: `python -m acestep.api_server`, port set to 8005 so it doesn't clash with TTS on 8001), `POST /release_task` → poll `/query_result` → `GET /v1/audio`. Its `/v1/models` wraps the list (`data.models[].name`); the server test reads that too. Foley stays on this PC (H3 clips carry their own sound). Not live-tested yet.
+
 16 GB RAM lessons: an idle audio engine (~4 GB) doubled SDXL keyframe times → the app now stops it before ComfyUI work; ComfyUI needed > 240 s to start under load → 600 s limit.
 
 ## 8. Decisions

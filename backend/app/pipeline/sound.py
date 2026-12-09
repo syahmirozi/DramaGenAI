@@ -1,18 +1,20 @@
-"""Stage 3c: sound beyond dialogue, on this PC (ComfyUI).
+"""Stage 3c: sound beyond dialogue.
 
-- music: an instrumental ACE-Step 1.5 score for the whole episode (music/score_<seed>.flac). It becomes the
+- music: an instrumental ACE-Step 1.5 score for the whole episode (music/score_<seed>.flac), in ComfyUI on
+  this PC or, in the server modes, on the optional "music" role (ACE-Step's API server). It becomes the
   episode's music unless the user uploaded their own track.
 - foley: HunyuanVideo-Foley per clip (sfx/<shot>_<seed>.flac), following what happens on screen; speech and
   music are steered out, assembly lays it under the dialogue. Clips that already have sound (LTX-2.3) are
   skipped: assembly uses their own audio the same way.
-Both are off in server mode (nothing runs on this PC) and can be switched off in Settings → This PC.
+On this PC both can be switched off in Settings → This PC; in the server modes Foley is off and music runs
+when a music model is picked.
 """
 from __future__ import annotations
 
 import logging
 from typing import Optional
 
-from .. import llm as llm_choice, metrics, settings_store, storage, workflows
+from .. import llm as llm_choice, metrics, server_media, settings_store, storage, workflows
 from ..comfy_client import Comfy
 from ..schemas import Project
 from .common import Progress, new_seed, noop_progress, pick_shots, require_story
@@ -41,13 +43,16 @@ def music_tags(project: Project) -> str:
 
 def wants(kind: str, s: Optional[settings_store.Settings] = None) -> bool:
     s = s or settings_store.load()
-    return settings_store.on_pc(s.mode) and getattr(s.local, kind)
+    if settings_store.on_server(s.mode):
+        return kind == "music" and bool(s.role("music"))
+    return getattr(s.local, kind)
 
 
 async def generate_music(project: Project, *, comfy: Optional[Comfy] = None, progress: Progress = noop_progress,
                          force: bool = False) -> Optional[str]:
     """An ACE-Step score as long as the episode (kept if the user uploaded music)."""
-    if not wants("music"):
+    s = settings_store.load()
+    if not wants("music", s):
         return None
     if project.music and not project.music.startswith(AUTO_PREFIX):
         return None  # the user's own track wins
@@ -56,15 +61,22 @@ async def generate_music(project: Project, *, comfy: Optional[Comfy] = None, pro
         return project.music
     story = require_story(project)
     seconds = min(240.0, max(10.0, sum(sh.duration_s for sc in story.scenes for sh in sc.shots) + 2))
-    await llm_choice.free_local()
-    comfy = comfy or Comfy()
     seed = new_seed()
     tags = music_tags(project)
-    await progress("Composing the score (ACE-Step)", 0.1)
     rel = f"{AUTO_PREFIX}{seed}.flac"
-    with metrics.timed("music", project.id, model="ace-step-1.5-turbo", item="score", seed=seed, seconds_audio=seconds):
-        files = await comfy.run(workflows.ace_music(tags, seconds, seed, f"dramagen/{project.id}/score"))
-        await comfy.download(files[0], pdir / rel)
+    if settings_store.on_server(s.mode):
+        model = s.role("music")[1]
+        await progress(f"Composing the score ({model} on the server)", 0.1)
+        with metrics.timed("music", project.id, model=model, item="score", seed=seed, seconds_audio=seconds):
+            await server_media.music(tags, seconds, seed, pdir / rel, s=s)
+    else:
+        await llm_choice.free_local()
+        comfy = comfy or Comfy()
+        await progress("Composing the score (ACE-Step)", 0.1)
+        with metrics.timed("music", project.id, model="ace-step-1.5-turbo", item="score", seed=seed,
+                           seconds_audio=seconds):
+            files = await comfy.run(workflows.ace_music(tags, seconds, seed, f"dramagen/{project.id}/score"))
+            await comfy.download(files[0], pdir / rel)
     project.music = rel
     storage.save(project)
     return rel

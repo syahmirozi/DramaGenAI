@@ -36,7 +36,7 @@ flowchart TD
 | — | Qwen-Image-Edit-2511 + Wan 2.1 VACE 14B on this PC | ✅ Built, live-tested | Qwen-Edit (Q3_K_S on 16 GB RAM) ~90 s/keyframe and far better staging than SDXL; make sheets with it too. VACE ~15 min per 4 s clip |
 | — | **Startup check + installs** | ✅ Built, installer live-tested (audio engine venv, Qwen3-TTS models) | After the mode is picked: missing nodes/models/engine/Ollama models install with progress; Settings → Models on this PC |
 | — | **Voices: Qwen3-TTS voice sheets, Higgs TTS 3 on servers** | ✅ Built, local voices live-tested (Higgs not yet: needs it on a Spark) | Designed voice per character (~30 s) + clone per line (~8 s); Higgs emotion tags; Kokoro fallback |
-| — | **Music (ACE-Step 1.5) + Foley (HunyuanVideo-Foley)** | ✅ Built, score live-tested; Foley in the EP1 run | Sound stage; Foley under the dialogue, score unless music was uploaded. Clips with their own sound (LTX-2.3) skip Foley and their audio is mixed instead |
+| — | **Music (ACE-Step 1.5) + Foley (HunyuanVideo-Foley)** | ✅ Built, score live-tested; Foley in the EP1 run | Sound stage; Foley under the dialogue, score unless music was uploaded. Clips with their own sound (LTX-2.3) skip Foley and their audio is mixed instead. Server modes: optional "music" role on ACE-Step's API server (not live-tested) |
 | — | **Claude + server mode** | ✅ Built (server media paths not live-tested beyond video) | Claude writes + checks; images/voices/video on vLLM-Omni. "What your servers need" dialog lists missing models with the `vllm serve` command (vLLM can't load models remotely) |
 | — | **ComfyUI auto-detect + ComfyUI Desktop** | ✅ Built | Finds a running ComfyUI or an install on disk (git, portable, Desktop, comfy-cli) and saves it; ComfyUI URL setting; folders asked from the running ComfyUI |
 | — | **Export / import** | ✅ Built | Series (with episodes) or standalone drama as one .zip; Import on the Series page; a taken id is imported as a copy |
@@ -66,7 +66,7 @@ flowchart TD
 | Cloud video budget | $5 per clips job (estimate checked before the first request) | Settings page / `data/settings.json` |
 | Keyframe IPAdapter start | 0.3 (0 caused stacked-panel collages) | `config.KF_REF_START` |
 | Voices | Qwen3-TTS: one designed voice per character, cloned per line (`settings.local.voice_engine = qwen3`); Kokoro fallback, 6 per gender; narrator Kokoro `bm_daniel` | `voice_sheets.py`, `config.VOICES` |
-| Music / Foley | On (this PC only) | `settings.local.music`, `settings.local.foley` |
+| Music / Foley | On on this PC; server modes: music when a music model is picked (ACE-Step API server), no Foley | `settings.local.music`, `settings.local.foley`, server role `music` |
 | Data folder | Chosen on the startup screen / Settings (default: next to the app); projects can stay elsewhere via the projects folder | `home.py` |
 | Output | 1080×1920 @24, H.264 + AAC | `config.OUT_*` |
 

@@ -5,6 +5,7 @@ Qwen-Image-Edit in ComfyUI when this PC makes the images (Settings â†’ This PC â
   repeated image[]: a reference-capable model such as Qwen-Image-Edit or FLUX.2 keeps faces/outfits).
   Prompts name the references "Picture 1..", in upload order.
 - voices: POST /audio/speech -> WAV; GET /audio/voices lists the speakers.
+- music: ACE-Step 1.5's API server (/release_task, /query_result, /v1/audio), the optional "music" role.
 """
 from __future__ import annotations
 
@@ -229,3 +230,59 @@ async def _voices_at(srv: settings_store.InferenceServer, base: str) -> list[str
         if name:
             out.append(str(name))
     return out
+
+
+MUSIC_TIMEOUT_S = 900
+MUSIC_POLL_S = 3.0
+
+
+async def music(tags: str, seconds: float, seed: int, dest: Path, *,
+                s: Optional[settings_store.Settings] = None) -> Path:
+    """An instrumental score from ACE-Step 1.5's API server (the "music" role): POST /release_task, poll
+    /query_result, download the file it names. The role's URL is the server root + /v1 like the others."""
+    import asyncio
+    import json
+    import time
+    srv, model = llm.server_role("music", s)
+    root = re.sub(r"/v1/?$", "", srv.url_for(model))
+    body = {"prompt": tags, "lyrics": "[Instrumental]", "audio_duration": round(seconds, 1), "model": model,
+            "inference_steps": 8, "use_random_seed": False, "seed": seed, "batch_size": 1,
+            "audio_format": "flac", "thinking": False}
+
+    def unwrap(r: httpx.Response, what: str):
+        if r.status_code != 200:
+            raise ServerMediaError(f"{srv.label} ({model}) {what} failed: HTTP {r.status_code} {_error(r)}")
+        d = r.json()
+        if d.get("error"):
+            raise ServerMediaError(f"{srv.label} ({model}) {what} failed: {d['error']}")
+        return d.get("data")
+
+    try:
+        async with httpx.AsyncClient(timeout=60) as c:
+            task = unwrap(await c.post(f"{root}/release_task", json=body, headers=_headers(srv)), "music")["task_id"]
+            end = time.monotonic() + MUSIC_TIMEOUT_S
+            while True:
+                rows = unwrap(await c.post(f"{root}/query_result", json={"task_id_list": [task]},
+                                           headers=_headers(srv)), "music status")
+                row = next((x for x in rows or [] if x.get("task_id") == task), None) or {}
+                if row.get("status") == 2:
+                    raise ServerMediaError(f"{srv.label} ({model}) music failed: {str(row.get('result'))[:300]}")
+                if row.get("status") == 1:
+                    break
+                if time.monotonic() > end:
+                    raise ServerMediaError(f"{srv.label} ({model}) music took over {MUSIC_TIMEOUT_S} s")
+                await asyncio.sleep(MUSIC_POLL_S)
+            result = row.get("result")
+            items = json.loads(result) if isinstance(result, str) else result
+            file = (items or [{}])[0].get("file")
+            if not file:
+                raise ServerMediaError(f"{srv.label} ({model}) music: no file in the result")
+            r = await c.get(file if file.startswith("http") else f"{root}{file}", headers=_headers(srv),
+                            timeout=MUSIC_TIMEOUT_S)
+            if r.status_code != 200:
+                raise ServerMediaError(f"{srv.label} ({model}) music download failed: HTTP {r.status_code}")
+    except httpx.HTTPError as exc:
+        raise ServerMediaError(f"{srv.label} unreachable: {type(exc).__name__} {exc}") from exc
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_bytes(r.content)
+    return dest

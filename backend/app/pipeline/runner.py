@@ -41,7 +41,7 @@ async def run_stage(project_id: str, stage: str, progress: Progress, *,
                              "pick a voice design model")
     elif stage == "clips":
         await motion.generate_clips(project, shot_ids, progress=progress)
-    elif stage == "sound":  # Foley for the clips + the score (this PC only; each can be off in Settings)
+    elif stage == "sound":  # Foley for the clips (this PC) + the score (this PC or the server music role)
         await sound.generate_foley(project, shot_ids, progress=scaled(progress, 0, 0.8))
         if not shot_ids:
             await sound.generate_music(storage.load(project_id), progress=scaled(progress, 0.8, 1.0), force=True)
