@@ -263,6 +263,32 @@ async def test_server_image_generation_and_edits(monkeypatch, tmp_path):
     assert seen[1][2].count(b'name="image[]"') == 2 and (tmp_path / "b.png").read_bytes() == png
 
 
+async def test_server_text_image_on_edit_models_uses_a_canvas(monkeypatch, tmp_path):
+    """vLLM-Omni serves Qwen-Image-Edit on /images/edits only: text-only pictures go there on a blank canvas."""
+    png, seen = png_bytes(tmp_path), []
+
+    def handler(req):
+        seen.append((req.url.path, req.content))
+        if req.url.path.endswith("/generations"):
+            return httpx.Response(404, json={"detail": "Not Found"})
+        import base64
+        return httpx.Response(200, json={"data": [{"b64_json": base64.b64encode(png).decode()}]})
+    mock_http(monkeypatch, server_media, handler)
+    add_servers(("Spark", "h:1", [], []))
+    up = all_roles()
+    up.roles["image"] = settings_store.RoleRef(server="spark", model="Qwen/Qwen-Image-Edit-2511")
+    settings_store.update(up)
+    await server_media.image("a face", tmp_path / "a.png", size="1024x1024")
+    assert [p for p, _ in seen] == ["/v1/images/edits"]
+    assert b'filename="canvas.png"' in seen[0][1] and server_media.CANVAS_HINT.encode() in seen[0][1]
+    # any other model whose server has no text-to-image route: same fallback after the 404
+    settings_store.update(all_roles())
+    seen.clear()
+    await server_media.image("a plate", tmp_path / "b.png")
+    assert [p for p, _ in seen] == ["/v1/images/generations", "/v1/images/edits"]
+    assert (tmp_path / "b.png").read_bytes() == png
+
+
 async def test_server_sheets_and_keyframes_use_reference_chains(monkeypatch, tmp_path):
     calls = []
 

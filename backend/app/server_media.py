@@ -1,7 +1,7 @@
 """Server mode images and voices on vLLM-Omni (OpenAI-style endpoints); the same image requests run on
 Qwen-Image-Edit in ComfyUI when this PC makes the images (Settings → This PC → image model).
 
-- images: POST /images/generations (text only) or /images/edits (multipart, reference images as
+- images: POST /images/generations (text only; edit models: /images/edits on a blank canvas) or /images/edits (multipart, reference images as
   repeated image[]: a reference-capable model such as Qwen-Image-Edit or FLUX.2 keeps faces/outfits).
   Prompts name the references "Picture 1..", in upload order.
 - voices: POST /audio/speech -> WAV; GET /audio/voices lists the speakers.
@@ -73,6 +73,27 @@ async def _local_image(prompt: str, dest: Path, refs: list[Path], size: str, see
     return dest
 
 
+CANVAS_HINT = "Picture 1 is an empty canvas: replace all of it with a new picture. "
+
+
+def edit_only(model: str) -> bool:
+    """Image-edit models (Qwen-Image-Edit, FLUX Kontext) need an input picture, even for a new image."""
+    return bool(re.search(r"edit|kontext", model, re.I))
+
+
+def blank_canvas(size: str) -> bytes:
+    """A plain light-grey PNG of `size` (no Pillow in the backend)."""
+    import struct
+    import zlib
+    w, h = (int(v) for v in size.split("x"))
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    rows = (b"\x00" + b"\xeb" * (w * 3)) * h
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(rows, 9)) + chunk(b"IEND", b""))
+
+
 async def image(prompt: str, dest: Path, *, refs: Optional[list[Path]] = None, size: str = "768x1344",
                 seed: Optional[int] = None, negative: str = "", s: Optional[settings_store.Settings] = None) -> Path:
     """Render one image with the server's image model (or Qwen-Image-Edit on this PC) and save it as PNG."""
@@ -82,17 +103,28 @@ async def image(prompt: str, dest: Path, *, refs: Optional[list[Path]] = None, s
         return await _local_image(prompt, dest, [Path(p) for p in refs], size, seed, negative)
     srv, model = llm.server_role("image", s)
     base, who = srv.url_for(model), f"{srv.label} ({model})"
+
+    async def edits(c: httpx.AsyncClient, pics: list[tuple[str, bytes, str]], text: str) -> httpx.Response:
+        form = {"prompt": text, "model": model, "size": size, "n": "1", "response_format": "b64_json",
+                "output_format": "png"}
+        if seed is not None:
+            form["seed"] = str(seed % 2**31)
+        if negative:
+            form["negative_prompt"] = negative
+        return await c.post(f"{base}/images/edits", data=form, files=[("image[]", p) for p in pics],
+                            headers=_headers(srv))
+
+    async def on_canvas(c: httpx.AsyncClient) -> httpx.Response:
+        # edit-only models (vLLM-Omni serves Qwen-Image-Edit on /images/edits only): paint on a blank picture
+        return await edits(c, [("canvas.png", blank_canvas(size), "image/png")], CANVAS_HINT + prompt)
+
     try:
         async with httpx.AsyncClient(timeout=IMAGE_TIMEOUT_S) as c:
             if refs:
-                form = {"prompt": prompt, "model": model, "size": size, "n": "1", "response_format": "b64_json",
-                        "output_format": "png"}
-                if seed is not None:
-                    form["seed"] = str(seed % 2**31)
-                if negative:
-                    form["negative_prompt"] = negative
-                files = [("image[]", (f"ref{i}.jpg", jpeg_bytes(p), "image/jpeg")) for i, p in enumerate(refs, 1)]
-                r = await c.post(f"{base}/images/edits", data=form, files=files, headers=_headers(srv))
+                r = await edits(c, [(f"ref{i}.jpg", jpeg_bytes(p), "image/jpeg") for i, p in enumerate(refs, 1)],
+                                prompt)
+            elif edit_only(model):
+                r = await on_canvas(c)
             else:
                 body = {"prompt": prompt, "model": model, "size": size, "n": 1, "response_format": "b64_json"}
                 if seed is not None:
@@ -100,10 +132,13 @@ async def image(prompt: str, dest: Path, *, refs: Optional[list[Path]] = None, s
                 if negative:
                     body["negative_prompt"] = negative
                 r = await c.post(f"{base}/images/generations", json=body, headers=_headers(srv))
+                if r.status_code == 404:  # no text-to-image route on this server: try the edit route
+                    log.info("%s: /images/generations not found, using /images/edits on a blank canvas", who)
+                    r = await on_canvas(c)
     except httpx.HTTPError as exc:
         raise ServerMediaError(f"{srv.label} unreachable ({base}): {type(exc).__name__} {exc}") from exc
     if r.status_code != 200:
-        raise ServerMediaError(f"{who} image failed: HTTP {r.status_code} {_error(r)}")
+        raise ServerMediaError(f"{who} image failed: HTTP {r.status_code} {_error(r)} ({r.request.url})")
     data = (r.json().get("data") or [{}])[0]
     if not data.get("b64_json"):
         raise ServerMediaError(f"{who}: no image in the response")
