@@ -237,7 +237,8 @@ def qwen_edit_unet() -> str:
     """Q4_0 when the PC has the RAM for it (and the file), else Q3_K_S. With 16 GB, Q4_0 + its text encoder
     paged so hard that one 4-step image didn't finish its first step in 10 minutes."""
     ram_gb = total_ram_gb()
-    hq = config.COMFY_MODELS_DIR / "unet" / QWEN_EDIT_UNET_HQ
+    from . import provision, settings_store  # late: the ComfyUI folder is a setting (Settings → This PC)
+    hq = provision.comfy_models(settings_store.load()) / "unet" / QWEN_EDIT_UNET_HQ
     return QWEN_EDIT_UNET_HQ if ram_gb >= 24 and hq.is_file() else QWEN_EDIT_UNET
 
 

@@ -112,7 +112,7 @@ img{{width:200px;border-radius:6px;display:block}} audio{{width:200px;display:bl
 </style><h2>{title}</h2><table><tr><th>Shot</th>{head}</tr>{''.join(rows)}</table>"""
     (pdir / "compare" / "media.html").write_text(doc, encoding="utf-8")
     rel = (pdir / "compare" / "media.html").relative_to(config.PROJECTS_DIR).as_posix()
-    print(f"page: http://192.168.0.212:{config.APP_PORT}/files/{rel}")
+    print(f"page: http://<this-pc>:{config.APP_PORT}/files/{rel}")
 
 
 def main() -> None:
