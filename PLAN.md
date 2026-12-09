@@ -320,6 +320,8 @@ After the crash (WMI recovered on its own), Qwen-Image-Edit Q3_K_S with 0.3 MP r
 - Bug found: an episode never took a regenerated series sheet (`own_face` treated any copied sheet as the episode's own look). Fixed: a sheet whose files also exist at series level is a copy.
 - ACE-Step score: 35 s of music in 198 s (incl. load). Video on two 2-person shots, 4 s @480×864: VACE 876–901 s, Wan 2.2 14B 735–915 s (another app held 2.3 GB VRAM); LTX-2.3 ran at 294 s/step and was stopped.
 
+**EP1 finished end to end (Claude + this PC):** 33.4 s, 1080×1920, voices + Foley + ACE-Step score + subtitles (mean −22 dB, peak −0.5 dB). VACE clips 476–814 s each (9 clips ≈ 90 min), Foley ~40 s per clip warm (first 404 s), score 94 s, assembly ~1 min. Characters hold across shots; Maya reads much younger than 26 (her Qwen sheet already did), one shot puts the phone in the wrong hand, the skyline is Shanghai.
+
 16 GB RAM lessons: an idle audio engine (~4 GB) doubled SDXL keyframe times → the app now stops it before ComfyUI work; ComfyUI needed > 240 s to start under load → 600 s limit.
 
 ## 8. Decisions
