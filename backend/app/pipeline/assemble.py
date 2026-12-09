@@ -69,6 +69,30 @@ def segment_from_clip(clip: Path, dur: float, dest: Path, offset: float | None =
     run([find_tool("ffmpeg"), "-y", "-v", "error", "-i", clip, "-vf", vf, "-t", f"{dur:.3f}", "-an", *X264, dest])
 
 
+END_CARD_S = 3.0  # ads end on a card: logo, brand/product and the call to action
+
+
+def segment_end_card(bg: Path, dest: Path, work: Path, *, logo: Path | None, title: str, cta: str,
+                     dur: float = END_CARD_S) -> None:
+    """The ad's end card over a blurred, darkened background (product photo or last keyframe)."""
+    from ..publish import _ass_text, write_card_ass
+    text = rf"{{\fs96}}{_ass_text(title)}" if title.strip() else ""
+    if cta.strip():
+        text += (r"\N" if text else "") + rf"{{\fs60}}{_ass_text(cta)}"
+    write_card_ass(work / "endcard.ass", rf"{{\pos({W // 2},{int(H * (0.64 if logo else 0.5))})}}{text}", dur)
+    frames = max(1, round(dur * FPS))
+    args = [find_tool("ffmpeg"), "-y", "-v", "error", "-loop", "1", "-i", bg]
+    graph = f"[0:v]{FILL},boxblur=20:2,eq=brightness=-0.3[base]"
+    last = "base"
+    if logo:
+        args += ["-loop", "1", "-i", logo]
+        graph += (f";[1:v]scale=w={int(W * 0.55)}:h={int(H * 0.25)}:force_original_aspect_ratio=decrease[lg]"
+                  f";[base][lg]overlay=(W-w)/2:{int(H * 0.38)}-h/2[logo]")
+        last = "logo"
+    graph += f";[{last}]ass=endcard.ass,fps={FPS},format=yuv420p[v]"
+    run([*args, "-filter_complex", graph, "-map", "[v]", "-frames:v", frames, "-an", *X264, dest], cwd=work)
+
+
 def clip_audio_window(clip: Path, offset: float, dur: float, dest: Path) -> bool:
     """The scene clip's own sound for one shot window; False if the clip has no audio."""
     try:
@@ -222,13 +246,25 @@ def _assemble_sync(project: Project, progress_sync) -> str:
         segs.append(seg)
         t += shot.duration_s
 
+    card = 0.0
+    if project.format == "ad":  # end card after the last shot; the music plays under it
+        from . import formats
+        brief = formats.brief_of(project)
+        bg = formats.product_photo(project) or pdir / shots[-1].keyframe
+        seg = work / "seg_endcard.mp4"
+        segment_end_card(bg, seg, work, logo=formats.logo(project),
+                         title=" ".join(x for x in (brief.brand, brief.product) if x) if brief else "",
+                         cta=brief.cta if brief else "")
+        segs.append(seg)
+        card = END_CARD_S
+
     progress_sync("Joining shots", 0.82)
     (work / "concat.txt").write_text("".join(f"file '{s.name}'\n" for s in segs), encoding="utf-8")
     run([find_tool("ffmpeg"), "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", "concat.txt",
          "-c", "copy", "video.mp4"], cwd=work)
 
     progress_sync("Mixing audio", 0.86)
-    total = sum(s.duration_s for s in shots)
+    total = sum(s.duration_s for s in shots) + card
     events = build_timeline(shots, frozenset(spoken))
     music = pdir / project.music if project.music and (pdir / project.music).exists() else None
     mix_audio(events + clip_sound, total, pdir, music, work / "audio.m4a", sfx=sfx)

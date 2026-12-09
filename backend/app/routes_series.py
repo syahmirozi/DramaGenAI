@@ -188,7 +188,7 @@ def create_episode(sid: str, data: Optional[EpisodeCreate] = None):
     if n in existing or (storage.project_dir(storage.episode_id(sid, n)) / "project.json").exists():
         raise HTTPException(409, f"episode {n} already exists")
     project = storage.create(
-        ProjectCreate(premise=plan.synopsis, genre=series.genre, style=series.style,
+        ProjectCreate(premise=plan.synopsis, format=series.format, genre=series.genre, style=series.style,
                       target_seconds=data.target_seconds or series.episode_seconds,
                       video_mode=data.video_mode or series.video_mode),
         series_id=sid, episode_number=n)
@@ -277,3 +277,75 @@ async def import_item(file: UploadFile = File(...)):
             raise HTTPException(400, f"couldn't read the export: {type(exc).__name__}: {exc}"[:300])
     finally:
         tmp.unlink(missing_ok=True)
+
+
+# ---------- ads: product photos + logo ----------
+
+BRIEF_EXT = {"png", "jpg", "jpeg", "webp"}
+
+
+async def _save_brief_file(root, brief, kind: str, file: UploadFile):
+    """Store an upload under <root>/product/ and add it to the brief (a logo replaces the old one; the old
+    file stays on disk)."""
+    import uuid
+    from .schemas import AdBrief
+    if kind not in ("photo", "logo"):
+        raise HTTPException(400, "kind must be photo or logo")
+    ext = (file.filename or "").rsplit(".", 1)[-1].lower()
+    if ext not in BRIEF_EXT:
+        raise HTTPException(400, "upload a png, jpg or webp image")
+    rel = f"product/{kind}_{uuid.uuid4().hex[:8]}.{ext}"
+    (root / "product").mkdir(parents=True, exist_ok=True)
+    (root / rel).write_bytes(await file.read())
+    brief = (brief or AdBrief()).model_copy(deep=True)
+    if kind == "logo":
+        brief.logo = rel
+    else:
+        brief.photos.append(rel)
+    return brief
+
+
+def _drop_brief_file(brief, path: str):
+    """Take a photo/logo out of the brief (the file is kept)."""
+    if not brief:
+        raise HTTPException(404, "no brief")
+    brief = brief.model_copy(deep=True)
+    if path not in brief.photos and path != brief.logo:
+        raise HTTPException(404, "not in the brief")
+    brief.photos = [p for p in brief.photos if p != path]
+    brief.logo = None if brief.logo == path else brief.logo
+    return brief
+
+
+@router.post("/api/series/{sid}/brief/{kind}", response_model=SeriesDetail)
+async def upload_series_brief_file(sid: str, kind: str, file: UploadFile = File(...)):
+    ensure_idle(sid)
+    series = load_series(sid)
+    series.brief = await _save_brief_file(storage.series_dir(sid), series.brief, kind, file)
+    return detail(storage.save_series(series))
+
+
+@router.delete("/api/series/{sid}/brief", response_model=SeriesDetail)
+def remove_series_brief_file(sid: str, path: str):
+    ensure_idle(sid)
+    series = load_series(sid)
+    series.brief = _drop_brief_file(series.brief, path)
+    return detail(storage.save_series(series))
+
+
+@router.post("/api/projects/{pid}/brief/{kind}", response_model=Project)
+async def upload_project_brief_file(pid: str, kind: str, file: UploadFile = File(...)):
+    ensure_idle(pid)
+    project = load_project(pid)
+    if project.series_id:
+        raise HTTPException(400, "episodes use the series' product photos")
+    project.brief = await _save_brief_file(storage.project_dir(pid), project.brief, kind, file)
+    return storage.save(project)
+
+
+@router.delete("/api/projects/{pid}/brief", response_model=Project)
+def remove_project_brief_file(pid: str, path: str):
+    ensure_idle(pid)
+    project = load_project(pid)
+    project.brief = _drop_brief_file(project.brief, path)
+    return storage.save(project)

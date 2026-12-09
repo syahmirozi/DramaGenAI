@@ -21,7 +21,26 @@ export const VIDEO_MODES: VideoModeInfo[] = [
   { key: "vace", label: "Wan 2.1 VACE 14B", kind: "local", hint: "keyframe + character sheets", available: true, audio: false },
 ];
 
-export const GENRES = ["romance", "revenge", "CEO romance", "family drama", "werewolf romance", "thriller", "comedy", "fantasy"];
+export const GENRES = ["romance", "revenge", "CEO romance", "family drama", "werewolf romance", "thriller", "horror", "comedy", "fantasy"];
+
+/** What is made: the format changes the writer's brief, the checks, product references and the ad end card. */
+export type Format = "drama" | "ad" | "documentary" | "story";
+export const FORMATS: { key: Format; label: string; hint: string; genres: string[] }[] = [
+  { key: "drama", label: "Short drama", hint: "Characters, dialogue, hook and cliffhanger", genres: GENRES },
+  { key: "ad", label: "Ad / promotion", hint: "Your product (photos as references), voice-over, end card with logo + call to action",
+    genres: ["product launch", "lifestyle", "tech", "food & drink", "beauty", "fashion", "app", "local business"] },
+  { key: "documentary", label: "Documentary", hint: "Narrator + B-roll; facts only from your premise and notes (check them)",
+    genres: ["history", "nature", "science", "true crime", "biography", "travel", "technology"] },
+  { key: "story", label: "Narrated story", hint: "One storyteller in the first person, e.g. a horror story",
+    genres: ["horror", "mystery", "urban legend", "thriller", "true story", "fantasy"] },
+];
+export const formatLabel = (f?: Format | null) => FORMATS.find((x) => x.key === (f ?? "drama"))?.label ?? "Short drama";
+/** Ads: what is advertised; photos/logo are uploaded files (series folder, or the project folder when standalone). */
+export interface AdBrief {
+  product: string; brand: string; description: string; selling_points: string; audience: string; cta: string;
+  photos: string[]; logo?: string | null;
+}
+export const EMPTY_BRIEF: AdBrief = { product: "", brand: "", description: "", selling_points: "", audience: "", cta: "", photos: [], logo: null };
 
 export const VOICES = ["af_heart", "af_bella", "af_nicole", "af_sarah", "af_sky", "bf_emma",
   "am_michael", "am_adam", "am_fenrir", "am_puck", "bm_george", "bm_lewis"];
@@ -55,6 +74,7 @@ export interface Shot {
   dialogue: Line[]; duration_s: number; keyframe?: string | null; keyframe_seed?: number | null;
   qc_score?: number | null; qc_notes?: string | null; clip?: string | null; clip_seed?: number | null; clip_model?: string | null;
   clip_offset_s?: number | null; clip_audio?: boolean; sfx?: string | null;   // scene clips: window start, model-spoken dialogue
+  product?: boolean;   // ads: the product is in frame
 }
 export interface Scene {
   id: string; location: string; time_of_day: string; mood: string; shots: Shot[];
@@ -73,14 +93,19 @@ export interface Project {
   id: string; premise: string; genre: string; style: Style; target_seconds: number; video_mode: VideoMode;
   created_at: string; updated_at: string; story?: Story | null; music?: string | null; output?: string | null;
   series_id?: string | null; episode_number?: number | null; publish: PublishMeta;
+  format?: Format; brief?: AdBrief | null;
 }
-export interface ProjectCreate { premise: string; genre: string; style: Style; target_seconds: number; video_mode: VideoMode }
+export interface ProjectCreate {
+  premise: string; genre: string; style: Style; target_seconds: number; video_mode: VideoMode;
+  format?: Format; brief?: AdBrief | null;
+}
 
 // ---------- series ----------
 
 export interface EpisodePlan { number: number; title: string; synopsis: string; cliffhanger: string }
 export interface SeriesCreate {
   premise: string; genre: string; style: Style; episode_count: number; episode_seconds: number; video_mode: VideoMode;
+  format?: Format; brief?: AdBrief | null;
 }
 export interface Series extends SeriesCreate {
   id: string; created_at: string; updated_at: string;
@@ -97,7 +122,7 @@ export interface EpisodeSummary {
 export interface SeriesDetail extends Series { episodes: EpisodeSummary[] }
 export type SeriesUpdate = Partial<Pick<Series,
   "title" | "logline" | "synopsis" | "genre" | "style" | "episode_count" | "episode_seconds" | "video_mode" |
-  "characters" | "storyline" | "cover" | "cover_prompt" | "locations">>;
+  "characters" | "storyline" | "cover" | "cover_prompt" | "locations" | "brief">>;
 export type SeriesStage = "outline" | "portraits" | "cover" | "extend" | "locations" | "tags" | "voices";
 export interface SeriesRunRequest {
   char_ids?: string[];        // portraits: only these characters (default look)
@@ -353,7 +378,7 @@ export const api = {
   projects: () => req<Project[]>("GET", "/api/projects"),
   project: (id: string) => req<Project>("GET", `/api/projects/${id}`),
   create: (data: ProjectCreate) => req<Project>("POST", "/api/projects", data),
-  settings: (id: string, data: Partial<Pick<Project, "style" | "video_mode" | "target_seconds">>) =>
+  settings: (id: string, data: Partial<Pick<Project, "style" | "video_mode" | "target_seconds" | "brief">>) =>
     req<Project>("PATCH", `/api/projects/${id}`, data),
   saveStory: (id: string, story: Story) => req<Project>("PUT", `/api/projects/${id}/story`, story),
   run: (id: string, stage: Stage, opts: { shot_ids?: string[]; char_ids?: string[]; qc?: boolean } = {}) =>
@@ -375,6 +400,13 @@ export const api = {
   updateSeries: (sid: string, data: SeriesUpdate) => req<SeriesDetail>("PUT", `/api/series/${sid}`, data),
   runSeries: (sid: string, stage: SeriesStage, opts: SeriesRunRequest = {}) =>
     req<Job>("POST", `/api/series/${sid}/run/${stage}`, opts),
+  /** Ads: add a product photo or the logo / take one out of the brief (the file stays on disk). */
+  uploadBriefFile: (kind: "series" | "project", id: string, what: "photo" | "logo", file: File) =>
+    kind === "series" ? req<SeriesDetail>("POST", `/api/series/${id}/brief/${what}`, upload(file))
+      : req<Project>("POST", `/api/projects/${id}/brief/${what}`, upload(file)),
+  removeBriefFile: (kind: "series" | "project", id: string, path: string) =>
+    kind === "series" ? req<SeriesDetail>("DELETE", `/api/series/${id}/brief${qs({ path })}`)
+      : req<Project>("DELETE", `/api/projects/${id}/brief${qs({ path })}`),
   uploadCover: (sid: string, file: File) => req<SeriesDetail>("POST", `/api/series/${sid}/cover`, upload(file)),
   covers: (sid: string) => req<string[]>("GET", `/api/series/${sid}/covers`),
   createEpisode: (sid: string, data: EpisodeCreate = {}) => req<Project>("POST", `/api/series/${sid}/episodes`, data),

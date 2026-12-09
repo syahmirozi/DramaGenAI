@@ -17,6 +17,7 @@ from .. import config, llm as llm_choice, metrics, server_media, settings_store,
 from ..comfy_client import Comfy
 from ..ollama_client import LLMError, Ollama
 from ..schemas import Character, Project, Scene, Shot
+from . import formats
 from .assemble import find_tool
 from .common import Progress, char_map, new_seed, noop_progress, pick_shots, require_story
 
@@ -60,8 +61,16 @@ def _replace_names(text: str, chars: list[Character]) -> str:
     return text
 
 
+def product_phrase(brief) -> str:
+    """How an ad's product is named in a text-only image prompt."""
+    if not brief or not (brief.product or brief.description):
+        return ""
+    desc = f" ({brief.description})" if brief.description else ""
+    return f"the product{' ' + brief.product if brief.product else ''}{desc}, clearly visible, sharp product detail"
+
+
 def shot_prompt(shot: Shot, scene: Scene, chars: dict[str, Character], style: str, *,
-                lean: bool = False, location_tags: str = "") -> str:
+                lean: bool = False, location_tags: str = "", product: str = "") -> str:
     """Global keyframe prompt. lean: people are described by region prompts (sheets.person_prompt),
     so only their position stays here and the prompt stays short enough for CLIP to follow."""
     present = [chars[i] for i in shot.characters if i in chars][:3] if lean else \
@@ -91,6 +100,8 @@ def shot_prompt(shot: Shot, scene: Scene, chars: dict[str, Character], style: st
                 parts.append(f"the {age_noun(c)}{where}")
         else:
             parts.append(f"the {age_noun(c)}{where}: {c.appearance}, wearing {c.wardrobe}")
+    if shot.product and product:
+        parts.append(product)
     place = f"{scene.location} ({location_tags})" if location_tags else scene.location
     parts.append(f"setting: {place}, {scene.time_of_day}, {scene.mood} mood")
     return ". ".join(p.strip().rstrip(".") for p in parts if p)
@@ -221,7 +232,8 @@ def _refs_for(chars: dict[str, Character], shot: Shot, scene: Scene, refs: dict,
 
 
 def server_shot_prompt(shot: Shot, scene: Scene, chars: dict[str, Character], style: str,
-                       pics: dict[str, int], plate_pic: Optional[int]) -> str:
+                       pics: dict[str, int], plate_pic: Optional[int], product_pic: Optional[int] = None,
+                       product: str = "") -> str:
     """Keyframe prompt for a reference-editing model: people and place are "Picture n" references."""
     from .sheets import style_phrase
     present = [chars[i] for i in shot.characters if i in chars][:3]
@@ -236,6 +248,11 @@ def server_shot_prompt(shot: Shot, scene: Scene, chars: dict[str, Character], st
     for i, c in enumerate(present):
         parts.append(f"{names[c.id]}{spots.get(len(present), [''])[i] if len(present) > 1 else ''}, "
                      f"wearing {c.wardrobe}")
+    if product_pic:
+        parts.append(f"The product from Picture {product_pic}{' (' + product + ')' if product else ''} is clearly "
+                     f"visible; keep its shape, colours, label and logo exactly as in Picture {product_pic}")
+    elif shot.product and product:
+        parts.append(f"The product ({product}) is clearly visible")
     where = f"{scene.location}, as in Picture {plate_pic}" if plate_pic else scene.location
     parts.append(f"Setting: {where}, {scene.time_of_day}, {scene.mood} mood")
     if pics:
@@ -258,6 +275,11 @@ async def _render_server_keyframe(project: Project, shot: Shot, scene: Scene, ch
         if rel and (pdir / rel).is_file():
             refs.append(pdir / rel)
             pics[cid] = len(refs)
+    product_pic, brief = None, formats.brief_of(project) if project.format == "ad" else None
+    photo = formats.product_photo(project) if brief and shot.product else None
+    if photo and len(refs) < server_media.max_refs():  # the product comes before the location plate
+        refs.append(photo)
+        product_pic = len(refs)
     plate_pic = None
     if project.series_id and scene.location_id and len(refs) < server_media.max_refs():
         loc = next((x for x in storage.load_series(project.series_id).locations if x.id == scene.location_id), None)
@@ -265,7 +287,8 @@ async def _render_server_keyframe(project: Project, shot: Shot, scene: Scene, ch
         if plate and plate.is_file():
             refs.append(plate)
             plate_pic = len(refs)
-    prompt = server_shot_prompt(shot, scene, chars, project.style, pics, plate_pic)
+    product = " ".join(x for x in (brief.brand, brief.product) if x) if brief else ""
+    prompt = server_shot_prompt(shot, scene, chars, project.style, pics, plate_pic, product_pic, product)
     for attempt in range(1 + config.PANEL_RETRIES):
         seed = new_seed()
         rel = f"keyframes/{shot.id}_{seed}.png"
@@ -288,7 +311,8 @@ async def _render_keyframe(project: Project, shot: Shot, scene: Scene, chars, co
         return await _render_server_keyframe(project, shot, scene, chars, rnd)
     faces, bodies, regions = _refs_for(chars, shot, scene, refs, project.style)
     prompt = shot_prompt(shot, scene, chars, project.style, lean=True,
-                         location_tags=(location_tags or {}).get(scene.location_id, ""))
+                         location_tags=(location_tags or {}).get(scene.location_id, ""),
+                         product=product_phrase(formats.brief_of(project)) if project.format == "ad" else "")
     for attempt in range(1 + config.PANEL_RETRIES):
         seed = new_seed()
         wf = workflows.keyframe(project.style, prompt, seed, f"dramagen/{project.id}/kf_{shot.id}", faces,

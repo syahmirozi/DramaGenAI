@@ -39,6 +39,7 @@ flowchart TD
 | — | **Music (ACE-Step 1.5) + Foley (HunyuanVideo-Foley)** | ✅ Built, score live-tested; Foley in the EP1 run | Sound stage; Foley under the dialogue, score unless music was uploaded. Clips with their own sound (LTX-2.3) skip Foley and their audio is mixed instead. Server modes: optional "music" role on ACE-Step's API server (not live-tested) |
 | — | **Claude + server mode** | ✅ Built (server media paths not live-tested beyond video) | Claude writes + checks; images/voices/video on vLLM-Omni. "What your servers need" dialog lists missing models with the `vllm serve` command (vLLM can't load models remotely) |
 | — | **ComfyUI auto-detect + ComfyUI Desktop** | ✅ Built | Finds a running ComfyUI or an install on disk (git, portable, Desktop, comfy-cli) and saves it; ComfyUI URL setting; folders asked from the running ComfyUI |
+| — | **Formats: ad / promotion, documentary, narrated story (horror)** | ✅ Built, scripts live-tested with Claude | Format picked at creation (series or standalone). Ads: product brief + photos (reference in product shots) + logo, voice-over, 3 s end card with CTA. Documentary: narrator + B-roll, facts only from premise/notes. Narrated story: first-person storyteller (c1's designed voice). Horror is also a drama genre with its own score tags |
 | — | **Export / import** | ✅ Built | Series (with episodes) or standalone drama as one .zip; Import on the Series page; a taken id is imported as a copy |
 | — | **Data folder + multi-URL servers** | ✅ Built | Everything in a folder the user picks; one server entry per machine with a URL per vLLM port |
 | — | Video model upgrade | ✅ Done | Wan 2.2 14B + LTX-2.3 HQ added; comparison page |
@@ -92,6 +93,7 @@ flowchart TD
 | Claude provider | Third mode: Claude Code CLI (user's login) for every text job + the keyframe check; images/video/voices stay on this PC. FastH3/MiniMax-H3 can't run locally (16 GB RAM) | 2026-12-08 |
 | Voices | Qwen3-TTS (Apache) as the main local engine; Higgs TTS 3 on the DGX Spark (best emotion, Boson creator licence: own channels OK with credit, not bundled in the installer); Kokoro fallback | 2026-12-08 |
 | Sound | ACE-Step 1.5 music + HunyuanVideo-Foley | 2026-12-08 |
+| Formats | Ads take product + photos (first photo = reference) and end on a logo/CTA card; documentaries are narrator + B-roll with facts only from the user's notes (no web research); horror is both a drama genre and a narrated first-person story format | 2026-12-09 |
 | Startup | Every start checks and installs what the chosen mode needs | 2026-12-08 |
 | Build mode | Ask "sub-agents or inline" before long tasks | User preference |
 

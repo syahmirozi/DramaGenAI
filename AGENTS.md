@@ -35,7 +35,7 @@ flowchart LR
 
 | Stage | File | Engine | Output |
 |---|---|---|---|
-| script | `script.py` | Ollama (or OpenAI); 2 schema-constrained calls (outline+beats → shot list) with issue-feedback retries | `Story` in project.json |
+| script | `script.py` | Ollama (or OpenAI); 2 schema-constrained calls (outline+beats → shot list) with issue-feedback retries. The **format** (`formats.py`: drama, ad, documentary, narrated story) picks the system prompt (`prompts/system_<format>.md`), appends `prompts/format_<format>.md` (+ the ad brief) to every script prompt and sets the checks (cast size, narration in most shots, a word budget for narrated formats, product shots for ads) | `Story` in project.json |
 | portraits (sheets) | `sheets.py` | LLM tags, then SDXL: face close-up → full-body front (face IPA) → back (outfit IPA) + side-by-side composite, per character look | `characters/<cid>_<look>_<view>_<seed>.png` |
 | keyframes | `visuals.py` | SDXL + per-person region prompts (tags) + IPAdapter face (sheet face) and outfit (sheet front) in strip masks, from 30% of the steps; collage check; qwen2.5vl QC incl. identity vs the sheet, retry ≤2 | `keyframes/<shot>_<seed>.png` |
 | voice sheets | `voice_sheets.py` | Qwen3-TTS VoiceDesign from `voice_style` (audio engine) or the server's voice-design role; series level, copied into episodes | `characters/<cid>_voice_<seed>.wav` |
@@ -93,6 +93,7 @@ backend/app/
   home.py            data folder choice (pointer file), copies settings on switch, never moves projects
   audio_engine.py    client for engines/audio_server.py (:8190, Kokoro + Qwen3-TTS, same API as vLLM-Omni speech)
   claude_client.py   same interface over the Claude Code CLI (`claude -p`, stream-json in/out, --json-schema, no tools/settings/session)
+  pipeline/formats.py  formats (drama / ad / documentary / narrated story): prompts, checks, ad brief + product photo + logo lookup
   llm.py             script writer + keyframe checker for the current mode; free_local() unloads Ollama (local mode only)
   runtime.py         startup choice (local/claude/server): starts/stops Ollama + ComfyUI as child processes, CLI + server checks
   server_media.py    server mode images (/v1/images/generations, /v1/images/edits with references) and voices (/v1/audio/speech); music via ACE-Step's API server (/release_task, /query_result)
@@ -178,6 +179,8 @@ cd backend; .venv\Scripts\python.exe -m app.cli "premise" --genre revenge --seco
 UI dev with hot reload: `cd frontend; npm run dev` → http://localhost:5173 (proxies /api, /files, /ws to :8000).
 
 ## Rules and gotchas
+
+- **Formats** (`Project.format`, `Series.format`; episodes inherit it): `drama` prompts are untouched (`formats.rules("drama") == ""`). Ads keep an `AdBrief` (product, brand, description, selling points, audience, CTA, `photos`, `logo`) on the series (episodes read it via `formats.brief_of`) or on a standalone project; files live in `product/`. Shots with `product: true` get the first photo as a "Picture n" reference (Qwen-Edit / server) or the description in words (SDXL); assembly appends a 3 s end card (logo + brand/product + CTA). Narrated formats get ~5.5 s shots and a word budget (`script.word_budget`).
 
 - **The GPU is shared.** Free ComfyUI (`Comfy.free()` / `free_comfy()`) before Ollama calls, and unload Ollama (`llm.free_local()`) before ComfyUI work. Run one model family at a time. The job queue already has a single worker; keep it that way. LLMs and video on an inference server don't touch the local GPU: skip the freeing there (check `isinstance(llm, Ollama)`).
 - **Mode helpers:** `settings_store.on_pc(mode)` (local, claude), `on_server(mode)` (server, claude_server), `claude_text(mode)` (claude, claude_server), `required_roles(mode)`. Use them, not string compares.

@@ -326,6 +326,13 @@ After the crash (WMI recovered on its own), Qwen-Image-Edit Q3_K_S with 0.3 MP r
 
 16 GB RAM lessons: an idle audio engine (~4 GB) doubled SDXL keyframe times → the app now stops it before ComfyUI work; ComfyUI needed > 240 s to start under load → 600 s limit.
 
+## 7n. Formats: ads, documentaries, narrated stories (2026-12-09)
+
+- `format` on series/projects: `drama` (unchanged), `ad`, `documentary`, `story`. Per format a system prompt + a rules block appended to every script prompt (`pipeline/formats.py`, `prompts/system_*.md`, `prompts/format_*.md`); checks follow the format (cast 0-3 for ads, narration in ≥60% of shots, product in ≥⅓ of ad shots).
+- Ads: `AdBrief` + uploads (`/api/series/{sid}/brief/{photo|logo}`, `/api/projects/{pid}/brief/…`); product shots use the first photo as a reference picture; assembly adds a 3 s end card (blurred product photo, logo, brand + product, CTA).
+- Live (Claude Sonnet, scripts only): ad 30 s → 8 shots, 4 with the product, CTA in the last line, 22 s to write. Horror story 60 s first came out 133 s (16 shots × ~22 words) → narrated formats now get ~5.5 s shots and a word budget (2.6 words/s × 0.85, checked at +25 %): 64.9 s. Documentary (Pantheon) 61.8 s, facts only from the notes.
+- Horror/mystery/urban-legend score tags; ads and documentaries get their own default score.
+
 ## 8. Decisions
 
 | Topic | Decision |

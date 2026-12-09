@@ -1,7 +1,7 @@
 // Small building blocks shared by the Series, Episode and Settings pages.
 import { ComponentProps, ReactNode, useRef, useState } from "react";
 import { toast } from "sonner";
-import { GENRES, Style, VideoMode } from "@/api";
+import { AdBrief, Format, FORMATS, GENRES, Style, VideoMode } from "@/api";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
@@ -13,6 +13,7 @@ import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Slider } from "@/components/ui/slider";
+import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
 import { modeHint, useVideoModes, videoModeInfo } from "@/lib/videoModes";
@@ -126,9 +127,59 @@ export function StyleToggle({ value, onChange, disabled }: { value: Style; onCha
 
 const CUSTOM = "__custom";
 
-/** Genre Select with an "Other…" free-text option. */
-export function GenreField({ value, onChange, id }: { value: string; onChange: (v: string) => void; id?: string }) {
-  const [custom, setCustom] = useState(!GENRES.includes(value));
+/** What to make: drama, ad, documentary or narrated story. */
+export function FormatField({ value, onChange, id }: { value: Format; onChange: (v: Format) => void; id?: string }) {
+  const hint = FORMATS.find((x) => x.key === value)?.hint;
+  return (
+    <div className="grid gap-1.5">
+      <Select value={value} onValueChange={(v) => onChange(v as Format)}>
+        <SelectTrigger id={id} className="w-full"><SelectValue /></SelectTrigger>
+        <SelectContent>
+          {FORMATS.map((x) => <SelectItem key={x.key} value={x.key}>{x.label}</SelectItem>)}
+        </SelectContent>
+      </Select>
+      {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
+    </div>
+  );
+}
+
+export const genresFor = (f?: Format) => FORMATS.find((x) => x.key === (f ?? "drama"))?.genres ?? GENRES;
+
+/** The ad brief's text fields (photos and logo are uploaded on the series / video page). */
+export function BriefFields({ value, onChange, idPrefix = "brief" }:
+  { value: AdBrief; onChange: (b: AdBrief) => void; idPrefix?: string }) {
+  const set = <K extends keyof AdBrief>(k: K, v: AdBrief[K]) => onChange({ ...value, [k]: v });
+  const one = (k: "product" | "brand" | "audience" | "cta", label: string, ph: string) => (
+    <Field label={label} htmlFor={`${idPrefix}-${k}`}>
+      <Input id={`${idPrefix}-${k}`} value={value[k]} placeholder={ph} onChange={(e) => set(k, e.target.value)} />
+    </Field>
+  );
+  return (
+    <div className="grid gap-3">
+      <div className="grid gap-3 sm:grid-cols-2">
+        {one("product", "Product", "GlowCup smart mug")}
+        {one("brand", "Brand", "Lumo")}
+      </div>
+      <Field label="What it is / looks like" htmlFor={`${idPrefix}-description`} hint="Helps when there is no photo, and keeps the look right.">
+        <Textarea id={`${idPrefix}-description`} rows={2} value={value.description} placeholder="A matte white mug with a ring of soft blue light at the base"
+          onChange={(e) => set("description", e.target.value)} />
+      </Field>
+      <Field label="Selling points" htmlFor={`${idPrefix}-points`}>
+        <Textarea id={`${idPrefix}-points`} rows={2} value={value.selling_points} placeholder="Keeps coffee hot for 3 hours; charges on its coaster"
+          onChange={(e) => set("selling_points", e.target.value)} />
+      </Field>
+      <div className="grid gap-3 sm:grid-cols-2">
+        {one("audience", "Audience", "busy office workers")}
+        {one("cta", "Call to action (end card)", "Get yours at lumo.shop")}
+      </div>
+    </div>
+  );
+}
+
+/** Genre Select with an "Other…" free-text option; `options` = the format's genres. */
+export function GenreField({ value, onChange, id, options = GENRES }:
+  { value: string; onChange: (v: string) => void; id?: string; options?: string[] }) {
+  const [custom, setCustom] = useState(!options.includes(value));
   return (
     <div className="grid gap-2">
       <Select value={custom ? CUSTOM : value} onValueChange={(v) => {
@@ -136,7 +187,7 @@ export function GenreField({ value, onChange, id }: { value: string; onChange: (
       }}>
         <SelectTrigger id={id} className="w-full"><SelectValue placeholder="Genre" /></SelectTrigger>
         <SelectContent>
-          {GENRES.map((g) => <SelectItem key={g} value={g} className="capitalize">{g}</SelectItem>)}
+          {options.map((g) => <SelectItem key={g} value={g} className="capitalize">{g}</SelectItem>)}
           <SelectItem value={CUSTOM}>Other…</SelectItem>
         </SelectContent>
       </Select>

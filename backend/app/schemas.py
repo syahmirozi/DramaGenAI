@@ -11,6 +11,8 @@ from typing import Annotated, Literal, Optional
 from pydantic import BaseModel, Field, field_validator
 
 Style = Literal["realistic", "anime"]
+# what is made: a short drama, an ad / promotion video, a documentary, or a narrated story (e.g. horror)
+Format = Literal["drama", "ad", "documentary", "story"]
 Gender = Literal["female", "male"]
 ShotType = Literal["extreme close-up", "close-up", "medium shot", "medium close-up",
                    "wide shot", "over-the-shoulder", "two-shot", "insert"]
@@ -54,6 +56,7 @@ class ShotDraft(BaseModel):
     visual: str = Field(description="one still frame, 15-40 words: who (by name), pose, facial expression, setting details, lighting")
     motion: str = Field(description="one sentence: the subject's physical action AND a camera move (push-in, pan, handheld, tilt, pull-back). Never just 'static'")
     dialogue: list[LineDraft] = Field(default_factory=list, description="0-2 short lines spoken in this shot")
+    product: bool = Field(False, description="ads only: the advertised product is visible in this shot")
 
 
 class SceneDraft(BaseModel):
@@ -134,6 +137,7 @@ class Shot(BaseModel):
     clip_offset_s: Optional[float] = None  # scene clips: where this shot starts inside `clip`
     clip_audio: bool = False           # the clip carries this shot's dialogue (model-spoken, lip-synced)
     sfx: Optional[str] = None          # Foley for this shot's clip (sound.py), mixed under the dialogue
+    product: bool = False              # ads: the product is in frame (its photo becomes a reference)
 
 
 class Scene(BaseModel):
@@ -204,8 +208,23 @@ class CloudVideoModel(BaseModel):
     max_scene_s: int = Field(15, ge=3, le=60)
 
 
+class AdBrief(BaseModel):
+    """Ads / promotion videos: what is advertised. Photos and logo are uploaded files (relative to the series
+    folder, or the project folder for a standalone video); the first photo is the product reference."""
+    product: str = ""
+    brand: str = ""
+    description: str = Field("", description="what the product is and looks like")
+    selling_points: str = ""
+    audience: str = ""
+    cta: str = Field("", description="call to action on the end card, e.g. 'Order now at shop.com'")
+    photos: list[str] = Field(default_factory=list)
+    logo: Optional[str] = None
+
+
 class ProjectCreate(BaseModel):
     premise: str
+    format: Format = "drama"
+    brief: Optional[AdBrief] = None     # ads
     genre: str = "romance"
     style: Style = "realistic"
     target_seconds: int = Field(60, ge=15, le=180)
@@ -301,6 +320,7 @@ class ProjectSettings(BaseModel):
     style: Optional[Style] = None
     video_mode: Optional[VideoMode] = None
     target_seconds: Optional[int] = Field(None, ge=15, le=180)
+    brief: Optional[AdBrief] = None     # standalone ads
 
     @field_validator("video_mode", mode="before")
     @classmethod
@@ -333,6 +353,8 @@ class EpisodePlan(EpisodePlanDraft):
 
 class SeriesCreate(BaseModel):
     premise: str
+    format: Format = "drama"             # episodes inherit it
+    brief: Optional[AdBrief] = None      # ads: shared by every episode
     genre: str = "romance"
     style: Style = "realistic"
     episode_count: int = Field(8, ge=1, le=60)
@@ -371,6 +393,7 @@ class SeriesUpdate(BaseModel):
     logline: Optional[str] = None
     synopsis: Optional[str] = None
     genre: Optional[str] = None
+    brief: Optional[AdBrief] = None
     style: Optional[Style] = None
     episode_count: Optional[int] = Field(None, ge=1, le=60)
     episode_seconds: Optional[int] = Field(None, ge=15, le=180)

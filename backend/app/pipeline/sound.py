@@ -29,6 +29,13 @@ GENRE_MUSIC = {
     "werewolf": "dark fantasy score, ominous choir pads, tribal drums, deep brass",
     "family": "emotional family drama score, tender piano, cello, hopeful strings",
     "comedy": "light playful score, pizzicato strings, bouncy woodwinds",
+    "horror": "dark horror ambience, eerie drones, dissonant strings, distant creaks, slow heartbeat pulse",
+    "mystery": "mysterious suspense score, low piano motif, ticking pulse, airy pads",
+    "urban legend": "unsettling lo-fi horror ambience, detuned music box, low drones",
+}
+FORMAT_MUSIC = {  # used unless the genre has its own entry
+    "ad": "upbeat modern advertising music, bright and catchy, punchy drums, positive energy",
+    "documentary": "ambient documentary underscore, evolving pads, soft piano, gentle pulse",
 }
 
 
@@ -36,7 +43,7 @@ def music_tags(project: Project) -> str:
     story = require_story(project)
     moods = list(dict.fromkeys(sc.mood for sc in story.scenes if sc.mood))[:4]
     base = next((v for k, v in GENRE_MUSIC.items() if k in (project.genre or "").lower()),
-                "cinematic short-drama underscore, piano, strings, subtle percussion")
+                FORMAT_MUSIC.get(project.format, "cinematic short-drama underscore, piano, strings, subtle percussion"))
     return (f"{base}, {', '.join(moods)} mood, instrumental, no vocals, no singing, background score for dialogue, "
             "steady dynamics, film soundtrack").replace(" ,", ",")
 

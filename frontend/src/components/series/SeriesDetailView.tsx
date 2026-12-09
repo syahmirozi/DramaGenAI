@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import { BookOpen, Clapperboard, Download, ImageIcon, LoaderCircle, MapPin, Rocket, Sparkles, Users } from "lucide-react";
-import { api, seriesFileUrl, SeriesDetail } from "@/api";
+import { BookOpen, Clapperboard, Download, ImageIcon, LoaderCircle, MapPin, Package, Rocket, Sparkles, Users } from "lucide-react";
+import { api, formatLabel, seriesFileUrl, SeriesDetail } from "@/api";
 import { JobBar } from "@/components/JobBar";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -18,6 +18,7 @@ import { CoverImage } from "./CoverImage";
 import { CoverTab } from "./CoverTab";
 import { EpisodesTab } from "./EpisodesTab";
 import { LocationsTab } from "./LocationsTab";
+import { ProductCard } from "./ProductCard";
 import { SeriesCharactersTab } from "./SeriesCharactersTab";
 import { modeLabel, toastError, errText } from "./shared";
 import { StoryTab } from "./StoryTab";
@@ -78,6 +79,7 @@ export function SeriesDetailView({ sid }: { sid: string }) {
           <h1 className="text-2xl leading-tight font-bold tracking-tight">{series.title ?? "Writing bible…"}</h1>
           <p className="line-clamp-3 text-sm text-muted-foreground">{series.logline || series.premise}</p>
           <div className="flex flex-wrap items-center gap-1">
+            {series.format && series.format !== "drama" && <Badge>{formatLabel(series.format)}</Badge>}
             <Badge variant="secondary" className="capitalize">{series.genre}</Badge>
             <Badge variant="outline" className="capitalize">{series.style}</Badge>
             <Badge variant="outline">{modeLabel(series.video_mode)}</Badge>
@@ -118,6 +120,7 @@ export function SeriesDetailView({ sid }: { sid: string }) {
             <TabsTrigger value="characters"><Users className="hidden sm:block" />Characters</TabsTrigger>
             <TabsTrigger value="locations"><MapPin className="hidden sm:block" />Places</TabsTrigger>
             <TabsTrigger value="cover"><ImageIcon className="hidden sm:block" />Cover</TabsTrigger>
+            {series.format === "ad" && <TabsTrigger value="product"><Package className="hidden sm:block" />Product</TabsTrigger>}
           </TabsList>
           <TabsContent value="episodes" className="pt-2"><EpisodesTab series={series} epJobs={epJobs} /></TabsContent>
           {/* forceMount keeps unsaved drafts when switching tabs */}
@@ -131,6 +134,14 @@ export function SeriesDetailView({ sid }: { sid: string }) {
             <LocationsTab series={series} busy={busy} onSaved={setSeries} />
           </TabsContent>
           <TabsContent value="cover" className="pt-2"><CoverTab series={series} busy={busy} onSaved={setSeries} /></TabsContent>
+          {series.format === "ad" && (
+            <TabsContent value="product" className="pt-2">
+              <ProductCard brief={series.brief} busy={busy} url={(rel) => seriesFileUrl(series.id, rel) ?? ""}
+                saveBrief={async (b) => setSeries(await api.updateSeries(series.id, { brief: b }))}
+                upload={async (what, file) => setSeries(await api.uploadBriefFile("series", series.id, what, file) as SeriesDetail)}
+                remove={async (rel) => setSeries(await api.removeBriefFile("series", series.id, rel) as SeriesDetail)} />
+            </TabsContent>
+          )}
         </Tabs>
       )}
     </div>

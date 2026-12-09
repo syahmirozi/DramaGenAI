@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Clapperboard, Download, LoaderCircle, Rocket, Save, ScrollText } from "lucide-react";
 import { toast } from "sonner";
-import { api, Project, SeriesDetail, Stage, Story } from "@/api";
+import { api, fileUrl, formatLabel, Project, SeriesDetail, Stage, Story } from "@/api";
 import { modeHint, useVideoModes } from "@/lib/videoModes";
 import { JobBar } from "@/components/JobBar";
 import { PageHeader } from "@/components/PageHeader";
@@ -13,6 +13,7 @@ import { StageBar } from "@/components/episode/StageBar";
 import { Storyboard } from "@/components/episode/Storyboard";
 import { allShots, EditFn, mergeMedia, RunOpts } from "@/components/episode/story";
 import { ConvertToSeriesDialog } from "@/components/series/ConvertToSeriesDialog";
+import { ProductCard } from "@/components/series/ProductCard";
 import { errText, modeLabel, toastError } from "@/components/series/shared";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -150,9 +151,17 @@ function EpisodeEditor({ pid }: { pid: string }) {
             ))}
           </SelectContent>
         </Select>
+        {project.format && project.format !== "drama" && <Badge variant="secondary">{formatLabel(project.format)}</Badge>}
         <Badge variant="outline" className="capitalize">{project.genre}</Badge>
         <Badge variant="outline">target {project.target_seconds}s</Badge>
       </div>
+
+      {project.format === "ad" && !project.series_id && (  // episodes use the series' Product tab
+        <ProductCard brief={project.brief} busy={busy} url={(rel) => fileUrl(project.id, rel) ?? ""}
+          saveBrief={async (b) => setProject(await api.settings(pid, { brief: b }))}
+          upload={async (what, file) => setProject(await api.uploadBriefFile("project", pid, what, file) as Project)}
+          remove={async (rel) => setProject(await api.removeBriefFile("project", pid, rel) as Project)} />
+      )}
 
       <StageBar project={project} story={draft} counts={counts} busy={busy} run={run} />
       <JobBar jobs={jobs} />

@@ -19,7 +19,7 @@ from ..comfy_client import Comfy
 from ..ollama_client import Ollama, free_comfy
 from ..schemas import (Character, CharacterDraft, EpisodePlan, EpisodePlanDraft, OutlineDraft, Project,
                        Series, SeriesCreate, SeriesOutlineDraft, Story)
-from . import script, visuals
+from . import formats, script, visuals
 from .common import Progress, new_seed, noop_progress, scaled
 
 log = logging.getLogger(__name__)
@@ -130,8 +130,9 @@ def character_issues(chars: list[CharacterDraft], lo: int, hi: int) -> list[str]
     return issues
 
 
-def series_outline_issues(o: SeriesOutlineDraft, count: int) -> list[str]:
-    return character_issues(o.characters, 2, 6) + storyline_issues(o.storyline, 1, count, o.characters)
+def series_outline_issues(o: SeriesOutlineDraft, count: int, fmt: str = "drama") -> list[str]:
+    lo, hi = formats.spec(fmt).series_chars
+    return character_issues(o.characters, lo, hi) + storyline_issues(o.storyline, 1, count, o.characters)
 
 
 def episode_outline_issues(o: EpisodeOutlineDraft, cast: list[Character], next_num: int) -> list[str]:
@@ -195,11 +196,11 @@ async def _write_chunk(series: Series, count: int, llm, progress: Progress, pct:
         synopsis=series.synopsis, episode_seconds=series.episode_seconds,
         characters=char_lines(series.characters), storyline=_storyline_context(series),
         last_cliffhanger=series.storyline[-1].cliffhanger if series.storyline else "(start of the series)",
-        count=count, first=first, last=last, ending_note=ending)
+        count=count, first=first, last=last, ending_note=ending) + formats.rules(series.format, series.brief)
     d = await script.ask_timed(
         "series_outline", series.id, f"storyline {first}-{last}", llm, prompt, StorylineDraft,
         lambda s: storyline_issues(s.storyline, first, count, series.characters),
-        f"episodes {first}-{last}", progress, pct)
+        f"episodes {first}-{last}", progress, pct, system=formats.system(series.format))
     return _renumber(d.storyline[:count], first)
 
 
@@ -231,8 +232,10 @@ async def generate_outline(series: Series, llm=None, progress: Progress = noop_p
     prompt = prompts.load("series_outline", premise=series.premise, genre=series.genre, style=series.style,
                           episode_count=n, episode_seconds=series.episode_seconds,
                           count=first, first=1, last=first, chunk_note=note)
+    prompt += formats.rules(series.format, series.brief)
     d = await script.ask_timed("series_outline", series.id, "bible", llm, prompt, SeriesOutlineDraft,
-                               lambda o: series_outline_issues(o, first), "series bible", progress, 0.05)
+                               lambda o: series_outline_issues(o, first, series.format), "series bible", progress,
+                               0.05, system=formats.system(series.format))
     chars = d.characters
     if [c.id for c in chars] != [f"c{i}" for i in range(1, len(chars) + 1)]:  # lenient repair
         chars = [c.model_copy(update={"id": f"c{i}"}) for i, c in enumerate(chars, 1)]
@@ -289,7 +292,8 @@ def cover_prompt(series: Series, leads: list[Character]) -> str:
         tags = ([f"{girls}girl{'s' if girls > 1 else ''}"] if girls else []) + \
                ([f"{boys}boy{'s' if boys > 1 else ''}"] if boys else [])
         parts.append(", ".join(tags) or "scenery")
-    parts.append(f"dramatic key art poster for a {series.genre} drama series, vertical poster composition")
+    noun = formats.spec(series.format).noun
+    parts.append(f"dramatic key art poster for a {series.genre} {noun}, vertical poster composition")
     if logline:
         parts.append(logline)
     for i, c in enumerate(leads):
@@ -431,9 +435,10 @@ async def generate_episode_script(project: Project, llm=None, progress: Progress
                      "show what happens next, don't repeat it word for word.") if last_cliff else
                     " Open on conflict or a shock, no slow intro.",
         next_ids=", ".join(f"c{next_num + i}" for i in range(2)))
+    prompt += formats.rules(project.format, formats.brief_of(project))
     eo = await script.ask_timed("script", project.id, "outline", llm, prompt, EpisodeOutlineDraft,
                                 lambda o: episode_outline_issues(o, cast, next_num),
-                                "episode outline", progress, 0.1)
+                                "episode outline", progress, 0.1, system=formats.system(project.format))
 
     eo.title = clean_title(eo.title, series.title)
 
@@ -451,7 +456,7 @@ async def generate_episode_script(project: Project, llm=None, progress: Progress
     pool = involved + new_chars
     outline = OutlineDraft(**eo.model_dump(exclude={"new_characters"}), characters=[_draft(c) for c in pool])
     shotlist = await script.generate_shotlist(project, outline, llm, progress)
-    story = script.build_story(outline, shotlist)
+    story = script.build_story(outline, shotlist, script.product_name(project))
 
     # keep series voices/portraits: swap in the stored characters, only those on screen or named
     on_screen = {cid for sc in story.scenes for s in sc.shots
@@ -514,7 +519,7 @@ def convert_to_series(project: Project, episode_count: int = 1) -> tuple[Series,
         raise ValueError("generate the script first")
     story = project.story
     series = storage.create_series(SeriesCreate(
-        premise=project.premise, genre=project.genre, style=project.style,
+        premise=project.premise, format=project.format, brief=project.brief, genre=project.genre, style=project.style,
         episode_count=max(1, episode_count), episode_seconds=project.target_seconds,
         video_mode=project.video_mode))
     src = storage.project_dir(project.id)
@@ -534,6 +539,8 @@ def convert_to_series(project: Project, episode_count: int = 1) -> tuple[Series,
         else:
             sc.portrait = sc.portrait_seed = None
         chars.append(sc)
+    if (src / "product").is_dir():  # ad photos + logo: the brief's paths are relative to the series now
+        shutil.copytree(src / "product", sdir / "product", dirs_exist_ok=True)
     series.title, series.logline, series.synopsis = story.title, story.logline, story.synopsis
     series.characters = chars
     series.storyline = [EpisodePlan(number=1, title=story.title, synopsis=story.synopsis,
