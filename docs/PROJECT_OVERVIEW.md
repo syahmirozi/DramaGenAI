@@ -33,10 +33,10 @@ flowchart TD
 | — | Deployment | ♻️ Replaced | Servy services removed in favour of the desktop app (`scripts/uninstall_services.ps1` once) |
 | — | **Desktop app + local/server mode** | ✅ Built, server mode live-tested for video only | Tauri shell (`desktop/`), startup choice, child-process engines, every stage routed by mode (images/voices via vLLM-Omni), workspace folder setting. Needs image + TTS models deployed on a Spark to run server mode end to end |
 | — | **Claude + this PC mode** | ✅ Built, live-tested for script + keyframe check | Claude Code CLI writes scripts/series/tags and checks keyframes; ComfyUI (SDXL, Wan 2.2, LTX-2.3) + Kokoro on this PC, no Ollama. Models and effort in Settings |
-| — | Qwen-Image-Edit-2511 + Wan 2.1 VACE 14B on this PC | ✅ Built, live test pending | Image model setting (SDXL or Qwen-Edit with Picture 1–3 refs); `vace` video mode with sheet references |
+| — | Qwen-Image-Edit-2511 + Wan 2.1 VACE 14B on this PC | ✅ Built, live-tested | Qwen-Edit (Q3_K_S on 16 GB RAM) ~90 s/keyframe and far better staging than SDXL; make sheets with it too. VACE ~15 min per 4 s clip |
 | — | **Startup check + installs** | ✅ Built, installer live-tested (audio engine venv, Qwen3-TTS models) | After the mode is picked: missing nodes/models/engine/Ollama models install with progress; Settings → Models on this PC |
-| — | **Voices: Qwen3-TTS voice sheets, Higgs TTS 3 on servers** | ✅ Built, live test pending | Designed voice per character + clone per line; Higgs emotion tags; Kokoro fallback |
-| — | **Music (ACE-Step 1.5) + Foley (HunyuanVideo-Foley)** | ✅ Built, live test pending | Sound stage; Foley under the dialogue, score unless music was uploaded |
+| — | **Voices: Qwen3-TTS voice sheets, Higgs TTS 3 on servers** | ✅ Built, local voices live-tested (Higgs not yet: needs it on a Spark) | Designed voice per character (~30 s) + clone per line (~8 s); Higgs emotion tags; Kokoro fallback |
+| — | **Music (ACE-Step 1.5) + Foley (HunyuanVideo-Foley)** | ✅ Built, score live-tested; Foley in the EP1 run | Sound stage; Foley under the dialogue, score unless music was uploaded |
 | — | **Data folder + multi-URL servers** | ✅ Built | Everything in a folder the user picks; one server entry per machine with a URL per vLLM port |
 | — | Video model upgrade | ✅ Done | Wan 2.2 14B + LTX-2.3 HQ added; comparison page |
 | — | Series + episodes | ✅ Built (needs API restart) | Series bible, storyline, shared characters, cover; episodes in `projects/<sid>/episodes/epNN/` |

@@ -315,6 +315,11 @@ The user has two DGX Sparks running vLLM / vLLM-Omni on the LAN (first one: `htt
 
 Crash (04:53): interrupting LTX-2.3 and freeing it, then loading Qwen-Edit in the same ComfyUI pushed it to 48.6 GB virtual memory; Windows ran out (16 GB RAM + 17 GB pagefile). Afterwards WMI hung, and with it every Python 3.13 torch import (platform.machine() asks WMI), so ComfyUI hung at start with no log. The app now detects that (`runtime._wmi_ok`) and points at `scripts/restart_wmi.ps1`.
 
+After the crash (WMI recovered on its own), Qwen-Image-Edit Q3_K_S with 0.3 MP reference latents: **85–105 s per keyframe**, first 195 s (load). Same shot, SDXL vs Qwen: SDXL gave one posed woman with the two characters' clothes blended; Qwen gave both characters in costume, mid-slap, shattered cup on the marble. Claude QC 1–3 (SDXL) → 3–6 (Qwen).
+- Sheets matter for Qwen: the SDXL-made sheet showed a white blouse while the wardrobe said grey maid uniform, so every Qwen frame was "off-model vs reference". Sheets re-made with Qwen (~4.5 min per character) match the wardrobe; after that QC notes are about staging and props only (duplicate jade halves, wrong skyline, extra person, one distorted body).
+- Bug found: an episode never took a regenerated series sheet (`own_face` treated any copied sheet as the episode's own look). Fixed: a sheet whose files also exist at series level is a copy.
+- ACE-Step score: 35 s of music in 198 s (incl. load). Video on two 2-person shots, 4 s @480×864: VACE 876–901 s, Wan 2.2 14B 735–915 s (another app held 2.3 GB VRAM); LTX-2.3 ran at 294 s/step and was stopped.
+
 16 GB RAM lessons: an idle audio engine (~4 GB) doubled SDXL keyframe times → the app now stops it before ComfyUI work; ComfyUI needed > 240 s to start under load → 600 s limit.
 
 ## 8. Decisions
