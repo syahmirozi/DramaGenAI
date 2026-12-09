@@ -14,9 +14,12 @@ def env(tmp_path, monkeypatch):
     comfy = tmp_path / "ComfyUI"
     (comfy / "models").mkdir(parents=True)
     (comfy / "custom_nodes").mkdir()
+    (comfy / "main.py").write_text("")
+    (comfy / "python.exe").write_text("")
     monkeypatch.delenv("COMFY_MODELS", raising=False)
     s = settings_store.load()
-    settings_store.update(SettingsUpdate(local=s.local.model_copy(update={"comfy_dir": str(comfy)})))
+    settings_store.update(SettingsUpdate(local=s.local.model_copy(update={
+        "comfy_dir": str(comfy), "comfy_python": str(comfy / "python.exe")})))
     provision.provisioner.status = provision.SetupStatus()
 
 
@@ -124,3 +127,22 @@ def test_engine_marker_tracks_the_package_list(tmp_path):
     assert provision.present(("engine",), s)
     provision._engine_marker().write_text("old", encoding="utf-8")
     assert not provision.present(("engine",), s)
+
+
+async def test_no_comfyui_means_no_comfy_downloads_and_a_clear_message(monkeypatch, tmp_path):
+    """Another PC without ComfyUI: don't pour models into an empty folder, say what to do."""
+    async def no_ollama():
+        return None
+    monkeypatch.setattr(provision, "ollama_tags", no_ollama)
+    fetched = []
+
+    def handler(req):
+        fetched.append(str(req.url))
+        return httpx.Response(200, content=b"x")
+    mock_http(monkeypatch, handler)
+    s = settings_store.load()
+    s = settings_store.update(SettingsUpdate(mode="claude", local=s.local.model_copy(update={
+        "comfy_dir": str(tmp_path / "nowhere"), "comfy_python": str(tmp_path / "nowhere" / "python.exe")})))
+    st = await provision.provisioner.install(s, keys=["wan5b"])
+    assert st.state == "failed" and "ComfyUI isn't installed" in st.message and "Claude + server" in st.message
+    assert fetched == [] and not (tmp_path / "nowhere").exists()

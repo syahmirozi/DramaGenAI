@@ -276,11 +276,23 @@ async def _hf_dir(repo: str, dest: Path, st: ItemStatus) -> None:
     st.total_bytes = st.done_bytes = total
 
 
+def comfy_problem(s: settings_store.Settings) -> Optional[str]:
+    """Why ComfyUI nodes/models can't be installed here (None = ComfyUI is where Settings says)."""
+    d, py = Path(s.local.comfy_dir), Path(s.local.comfy_python)
+    if (d / "main.py").is_file() and py.is_file():
+        return None
+    return (f"ComfyUI isn't installed at {d} (no main.py or {py.name} there). Install ComfyUI and set its folder "
+            "in Settings → This PC, or pick Claude + server / Inference server to render on your servers")
+
+
 def _run(cmd: list, cwd: Optional[Path] = None, timeout: int = 3600) -> None:
     flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
     env = {**os.environ, "UV_HTTP_TIMEOUT": "600", "UV_HTTP_RETRIES": "10"}  # big torch wheels, flaky DNS
-    p = subprocess.run([str(c) for c in cmd], cwd=cwd, capture_output=True, timeout=timeout, creationflags=flags,
-                       env=env)
+    try:
+        p = subprocess.run([str(c) for c in cmd], cwd=cwd, capture_output=True, timeout=timeout, creationflags=flags,
+                           env=env)
+    except FileNotFoundError as exc:  # "[WinError 2]" says nothing about which program is missing
+        raise RuntimeError(f"not found: {cmd[0]}") from exc
     if p.returncode != 0:
         err = (p.stderr or p.stdout).decode("utf-8", "replace").strip().splitlines()
         raise RuntimeError(f"{Path(str(cmd[0])).name} failed: {' | '.join(err[-3:])[:400]}")
@@ -370,6 +382,13 @@ class Provisioner:
         """Install what's missing (only `kinds` of items, only `keys` groups when given)."""
         async with self._lock:
             todo = [(g, i) for g, i in await missing(s, keys) if kinds is None or i[0] in kinds]
+            no_comfy = comfy_problem(s)
+            if no_comfy and any(i[0] in ("node", "hf") for _, i in todo):
+                # don't pour ~100 GB into a folder ComfyUI isn't in: say what's wrong, install the rest
+                todo = [(g, i) for g, i in todo if i[0] not in ("node", "hf")]
+                self.status.state, self.status.message = "failed", no_comfy
+                if not todo:
+                    return self.status
             if not todo:
                 if kinds is None and self.status.state != "failed":  # a partial pass (nodes) decides nothing
                     self.status.state = "done"
@@ -410,6 +429,9 @@ class Provisioner:
                     st.state, st.error = "failed", str(exc)[:400]
                     log.warning("install %s failed: %s", st.label, exc)
             failed = [x for x in self.status.items if x.state == "failed"]
+            if no_comfy and any(i[0] in ("node", "hf") for _, i in await missing(s, keys)):
+                self.status.state, self.status.message = "failed", no_comfy
+                return self.status
             self.status.state = "failed" if failed else "done"
             self.status.message = (f"{len(failed)} item(s) failed: " + "; ".join(f"{x.label}: {x.error}" for x in failed)
                                    if failed else "Everything is installed")
