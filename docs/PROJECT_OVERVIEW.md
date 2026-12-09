@@ -36,7 +36,7 @@ flowchart TD
 | — | Qwen-Image-Edit-2511 + Wan 2.1 VACE 14B on this PC | ✅ Built, live-tested | Qwen-Edit (Q3_K_S on 16 GB RAM) ~90 s/keyframe and far better staging than SDXL; make sheets with it too. VACE ~15 min per 4 s clip |
 | — | **Startup check + installs** | ✅ Built, installer live-tested (audio engine venv, Qwen3-TTS models) | After the mode is picked: missing nodes/models/engine/Ollama models install with progress; Settings → Models on this PC |
 | — | **Voices: Qwen3-TTS voice sheets, Higgs TTS 3 on servers** | ✅ Built, local voices live-tested (Higgs not yet: needs it on a Spark) | Designed voice per character (~30 s) + clone per line (~8 s); Higgs emotion tags; Kokoro fallback |
-| — | **Music (ACE-Step 1.5) + Foley (HunyuanVideo-Foley)** | ✅ Built, score live-tested; Foley in the EP1 run | Sound stage; Foley under the dialogue, score unless music was uploaded |
+| — | **Music (ACE-Step 1.5) + Foley (HunyuanVideo-Foley)** | ✅ Built, score live-tested; Foley in the EP1 run | Sound stage; Foley under the dialogue, score unless music was uploaded. Clips with their own sound (LTX-2.3) skip Foley and their audio is mixed instead |
 | — | **Data folder + multi-URL servers** | ✅ Built | Everything in a folder the user picks; one server entry per machine with a URL per vLLM port |
 | — | Video model upgrade | ✅ Done | Wan 2.2 14B + LTX-2.3 HQ added; comparison page |
 | — | Series + episodes | ✅ Built (needs API restart) | Series bible, storyline, shared characters, cover; episodes in `projects/<sid>/episodes/epNN/` |
@@ -111,7 +111,6 @@ flowchart TD
 | Medium | Props sheets | Recurring objects (pendant, car) as reference images, like locations |
 | Medium | Multi-person shots still drop a person at times | Regional prompts help; three-person shots are the weak spot |
 | High | **Lip-synced dialogue (InfiniteTalk)** | Kijai ComfyUI-WanVideoWrapper; Wan 2.1 I2V 14B Q4 GGUF + InfiniteTalk adapter + wav2vec2; drives mouths from our Kokoro WAVs. Multi variant for 2 speakers |
-| High | **Mix LTX-generated audio** (ambience/SFX) under dialogue in assembly | `assemble.segment_from_clip` currently drops clip audio (`-an`) |
 | Medium | After RAM ≥32 GB: **LTX-2.5** (unsloth Q4_K_M 13.6 GB + Gemma-4 int8 encoder 15.4 GB) | Gated community Gemma-4 GGUF exists (needs a ComfyUI-GGUF patch) |
 | Medium | **MiniMax-H3 `ref2va` on the DGX Spark**: first live episode, then compare with LTX-2.3 | Built as `srv_fasth3_omni_nvfp4_qad[_scene]`; timeline guides need base H3 weights (not FastH3) |
 | Medium | Two-person shots blend faces | Try Qwen-Image-Edit (references) + Wan VACE (sheets as video refs) and compare |

@@ -79,6 +79,16 @@ def clip_audio_window(clip: Path, offset: float, dur: float, dest: Path) -> bool
         return False
 
 
+def has_audio(clip: Path) -> bool:
+    """The clip carries a sound track (LTX-2.3, cloud models with audio)."""
+    try:
+        out = run([find_tool("ffprobe"), "-v", "error", "-select_streams", "a", "-show_entries", "stream=index",
+                   "-of", "csv=p=0", clip])
+        return bool(out.strip())
+    except RuntimeError:
+        return False
+
+
 KB_MOVES = [
     # (zoom expr, x expr, y expr) — `p` = progress 0..1
     ("1+0.10*{p}", "iw/2-(iw/zoom/2)", "ih/2-(ih/zoom/2)"),            # push in
@@ -202,8 +212,13 @@ def _assemble_sync(project: Project, progress_sync) -> str:
                     clip_sound.append((t, t + shot.duration_s, wav, ""))
         else:
             segment_from_image(pdir / shot.keyframe, shot.duration_s, seg, i)
-        if use_clip and shot.sfx and (pdir / shot.sfx).is_file() and shot.id not in spoken:
-            sfx.append((t, shot.duration_s, pdir / shot.sfx))
+        if use_clip and shot.id not in spoken:
+            if shot.sfx and (pdir / shot.sfx).is_file():  # Foley rendered for this clip
+                sfx.append((t, shot.duration_s, pdir / shot.sfx))
+            elif shot.clip_offset_s is None and has_audio(pdir / shot.clip):  # the model's own sound (LTX-2.3)
+                wav = work / f"amb_{shot.id}.wav"
+                if clip_audio_window(pdir / shot.clip, 0.0, shot.duration_s, wav):
+                    sfx.append((t, shot.duration_s, wav))
         segs.append(seg)
         t += shot.duration_s
 

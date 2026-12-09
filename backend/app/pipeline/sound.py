@@ -3,7 +3,8 @@
 - music: an instrumental ACE-Step 1.5 score for the whole episode (music/score_<seed>.flac). It becomes the
   episode's music unless the user uploaded their own track.
 - foley: HunyuanVideo-Foley per clip (sfx/<shot>_<seed>.flac), following what happens on screen; speech and
-  music are steered out, assembly lays it under the dialogue.
+  music are steered out, assembly lays it under the dialogue. Clips that already have sound (LTX-2.3) are
+  skipped: assembly uses their own audio the same way.
 Both are off in server mode (nothing runs on this PC) and can be switched off in Settings → This PC.
 """
 from __future__ import annotations
@@ -80,8 +81,9 @@ async def generate_foley(project: Project, shot_ids: Optional[list[str]] = None,
     if not wants("foley"):
         return 0
     pdir = storage.project_dir(project.id)
-    shots = [sh for sh in pick_shots(project, shot_ids)
-             if sh.clip and (pdir / sh.clip).is_file() and not sh.clip_audio]
+    from .assemble import has_audio
+    shots = [sh for sh in pick_shots(project, shot_ids)  # clips with their own sound (LTX-2.3) keep it
+             if sh.clip and (pdir / sh.clip).is_file() and not sh.clip_audio and not has_audio(pdir / sh.clip)]
     if not shots:
         return 0
     await llm_choice.free_local()

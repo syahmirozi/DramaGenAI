@@ -151,3 +151,42 @@ def test_mix_puts_foley_under_the_dialogue(tmp_path):
     dest = tmp_path / "mix.m4a"
     assemble.mix_audio([], 3.0, tmp_path, None, dest, sfx=[(1.0, 1.5, sfx)])
     assert dest.is_file() and 2.9 < assemble.media_duration(dest) < 3.2
+
+
+async def test_clip_with_its_own_sound_skips_foley_and_is_mixed(monkeypatch):
+    """LTX-2.3 clips carry ambience: no Foley for them, and assembly lays their audio under the dialogue."""
+    settings_store.update(SettingsUpdate(mode="claude"))
+
+    async def noop(*a, **k):
+        pass
+    from app import llm
+    monkeypatch.setattr(llm, "free_local", noop)
+    p = project_with_media("ltx23", shots=2)
+    pdir = storage.project_dir(p.id)
+    (pdir / "clips").mkdir(exist_ok=True)
+    ff = assemble.find_tool("ffmpeg")
+    assemble.run([ff, "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=96x160:d=2", "-f", "lavfi",
+                  "-i", "sine=frequency=300:duration=2", "-shortest", pdir / "clips" / "loud.mp4"])
+    assemble.run([ff, "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=96x160:d=2", pdir / "clips" / "mute.mp4"])
+    shots = [sh for sc in p.story.scenes for sh in sc.shots]
+    shots[0].clip, shots[1].clip = "clips/loud.mp4", "clips/mute.mp4"
+    storage.save(p)
+    assert assemble.has_audio(pdir / "clips" / "loud.mp4") and not assemble.has_audio(pdir / "clips" / "mute.mp4")
+    fake = FakeComfy()
+    assert await sound.generate_foley(storage.load(p.id), comfy=fake) == 1  # only the silent clip
+    mixed = {}
+    real_mix = assemble.mix_audio
+
+    def spy(events, total, pdir_, music, dest, sfx=None):
+        mixed["sfx"] = sfx
+        return real_mix(events, total, pdir_, music, dest, sfx=sfx)
+    monkeypatch.setattr(assemble, "mix_audio", spy)
+    p = storage.load(p.id)
+    p.music = None
+    for sc in p.story.scenes:  # the fake Foley file isn't audio
+        for sh in sc.shots:
+            sh.sfx = None
+    storage.save(p)
+    await assemble.assemble(p)
+    names = [path.name for _, _, path in mixed["sfx"]]
+    assert any(n.startswith(f"amb_{shots[0].id}") for n in names)
