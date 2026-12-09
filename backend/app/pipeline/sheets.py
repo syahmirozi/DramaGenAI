@@ -393,9 +393,12 @@ def copy_files(series: Series, project: Project, rels) -> None:
 
 
 def own_face(series_c: Character, c: Character, project: Project) -> bool:
-    """The episode has its own look for this character (an episode sheet, or an older portrait override)."""
+    """The episode has its own look for this character (an episode sheet, or an older portrait override).
+    A sheet copied from the series is not its own: those files also exist at series level, so a newer series
+    sheet replaces it."""
     if c.sheet:
-        return True
+        sdir = storage.series_dir(project.series_id) if project.series_id else None
+        return not (sdir and all((sdir / rel).is_file() for rel in c.sheet.values()))
     return bool(c.portrait and c.portrait != series_c.portrait
                 and (storage.project_dir(project.id) / c.portrait).is_file())
 

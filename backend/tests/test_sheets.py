@@ -88,3 +88,32 @@ async def test_keyframes_use_sheet_refs_and_regions(monkeypatch):
                                             for n in w.values()) and any(n["class_type"] == "ConditioningCombine" for n in w.values())]
     assert kf, "keyframes carry per-person region prompts"
     assert any(u.endswith("_default_front.png") for u in comfy.uploads)
+
+
+async def test_episode_takes_a_regenerated_series_sheet_but_keeps_its_own():
+    """A sheet the episode copied from the series is replaced when the series sheet is redone; a sheet the
+    episode rendered itself (files only in the episode folder) stays."""
+    from tests.test_series import add_episode, outlined
+    s = await outlined(3)
+    sdir = storage.series_dir(s.id)
+
+    def sheet(base, cid, seed):
+        rels = {v: f"characters/{cid}_default_{v}_{seed}.png" for v in ("face", "front", "back")}
+        for rel in rels.values():
+            (base / rel).parent.mkdir(parents=True, exist_ok=True)
+            (base / rel).write_bytes(b"png")
+        return rels
+    c1, c2 = s.characters[0], s.characters[1]
+    c1.sheet = sheet(sdir, c1.id, 1)
+    c2.sheet = sheet(sdir, c2.id, 1)
+    storage.save_series(s)
+    ep = add_episode(s, 1, "synopsis")
+    sheets.sync_refs(s, ep)                       # first copy into the episode
+    pdir = storage.project_dir(ep.id)
+    ep_c2 = next(c for c in ep.story.characters if c.id == c2.id)
+    ep_c2.sheet = sheet(pdir, c2.id, 7)           # an episode-only look for c2
+    c1.sheet = sheet(sdir, c1.id, 2)              # the series redoes c1's sheet
+    sheets.sync_refs(s, ep)
+    chars = {c.id: c for c in ep.story.characters}
+    assert chars[c1.id].sheet["front"].endswith("_2.png") and (pdir / chars[c1.id].sheet["front"]).is_file()
+    assert chars[c2.id].sheet["front"].endswith("_7.png")
