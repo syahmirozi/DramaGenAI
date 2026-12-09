@@ -59,7 +59,7 @@ async def generate_voices(project: Project, shot_ids: Optional[list[str]] = None
     from .. import audio_engine, server_media, settings_store  # late: server_media -> cloud_video -> assemble -> voice
     from . import voice_sheets
     s = settings_store.load()
-    server = s.mode == "server"
+    server = settings_store.on_server(s.mode)
     chars = char_map(project)
     pdir = storage.project_dir(project.id)
     shots = pick_shots(project, shot_ids)

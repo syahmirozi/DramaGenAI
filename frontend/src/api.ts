@@ -147,7 +147,17 @@ export interface ServerUpdate {
 }
 /** Where every model runs, chosen at startup: this PC (Ollama + ComfyUI + Kokoro), Claude + this PC
  *  (Claude Code CLI for text and the keyframe check, ComfyUI + Kokoro for media) or your servers. */
-export type Mode = "local" | "server" | "claude";
+export type Mode = "local" | "server" | "claude" | "claude_server";
+/** Images, video and voices on this PC (ComfyUI + audio engine) vs on the inference servers. */
+export const onPc = (m?: Mode) => m === "local" || m === "claude";
+export const onServer = (m?: Mode) => m === "server" || m === "claude_server";
+export const claudeText = (m?: Mode) => m === "claude" || m === "claude_server";
+/** GET /api/servers/needs: each server job of the mode, and the serve command when a model is missing. */
+export interface ServerNeed {
+  role: string; label: string; required: boolean; state: "ok" | "pick" | "missing" | "stale";
+  assigned?: string | null; candidates: string[];
+  suggestions: { model: string; note: string; command: string; documented: boolean }[];
+}
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 /** Claude mode: CLI path (null = found on PATH) and models (aliases like "sonnet" / "opus" or full ids). */
 export interface ClaudeCode { exe?: string | null; model: string; vision_model: string; effort?: Effort | null }
@@ -326,6 +336,7 @@ export const api = {
   settings_put: (data: SettingsUpdate) => req<Settings>("PUT", "/api/settings", data),
   videoModels: () => req<VideoModeInfo[]>("GET", "/api/video-models"),
   testServer: (id: string) => req<ServerTest>("POST", `/api/settings/servers/${encodeURIComponent(id)}/test`),
+  serverNeeds: () => req<ServerNeed[]>("GET", "/api/servers/needs"),
   setup: () => req<{ status: SetupStatus; groups: ModelGroup[] }>("GET", "/api/setup"),
   install: (groups?: string[]) => req<SetupStatus>("POST", "/api/setup/install", { groups: groups ?? null }),
   home: () => req<HomeInfo>("GET", "/api/home"),

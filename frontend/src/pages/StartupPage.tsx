@@ -3,13 +3,14 @@
 // Claude mode can be set up right here.
 import { useEffect, useState } from "react";
 import { Cpu, LoaderCircle, Play, Server, Sparkles, TriangleAlert } from "lucide-react";
-import { api, Mode, RuntimeStatus, Settings } from "@/api";
+import { api, claudeText, Mode, onServer, RuntimeStatus, Settings } from "@/api";
 import { errText } from "@/components/series/shared";
 import { ClaudeCard } from "@/components/settings/ClaudeCard";
 import { DataFolderField } from "@/components/settings/DataFolderField";
 import { InferenceServersCard } from "@/components/settings/InferenceServersCard";
 import { SetupProgress } from "@/components/settings/ModelsCard";
 import { RolesCard } from "@/components/settings/RolesCard";
+import { ServerNeedsDialog } from "@/components/settings/ServerNeedsDialog";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -57,8 +58,9 @@ export default function StartupPage({ initial, onStarted }: { initial: RuntimeSt
     return () => clearInterval(t);
   }, [installing, onStarted]);
   const blocking = mode !== "local" && rt.mode === mode ? rt.issues : [];
-  const startLabel = { local: "Starting Ollama and ComfyUI…", claude: "Starting ComfyUI, checking Claude Code…", server: "Checking servers…" }[mode];
-  const target = { local: "this PC", claude: "Claude + this PC", server: "the server" }[mode];
+  const startLabel = { local: "Starting Ollama and ComfyUI…", claude: "Starting ComfyUI, checking Claude Code…",
+    server: "Checking servers…", claude_server: "Checking Claude Code and the servers…" }[mode];
+  const target = { local: "this PC", claude: "Claude + this PC", server: "the server", claude_server: "Claude + server" }[mode];
 
   return (
     <div className="mx-auto grid max-w-2xl gap-4 px-4 py-8">
@@ -69,16 +71,18 @@ export default function StartupPage({ initial, onStarted }: { initial: RuntimeSt
 
       <Card className="gap-3 py-4"><CardContent className="px-4"><DataFolderField /></CardContent></Card>
 
-      <RadioGroup value={mode} onValueChange={(v) => setMode(v as Mode)} className="grid gap-3 sm:grid-cols-3" disabled={busy}>
+      <RadioGroup value={mode} onValueChange={(v) => setMode(v as Mode)} className="grid gap-3 sm:grid-cols-2" disabled={busy}>
         <Choice value="local" icon={Cpu} title="This PC"
           sub="Ollama, ComfyUI and Kokoro on the RTX 3060. The app starts them now and stops them when it closes." />
         <Choice value="claude" icon={Sparkles} title="Claude + this PC"
           sub="Claude Code writes scripts and checks keyframes; ComfyUI and Kokoro make images, video and voices here. No Ollama." />
         <Choice value="server" icon={Server} title="Inference server"
           sub="Every model on your vLLM servers (DGX Spark). Nothing heavy runs on this PC." />
+        <Choice value="claude_server" icon={Sparkles} title="Claude + server"
+          sub="Claude Code writes scripts and checks keyframes; images, voices and video run on your vLLM servers. Nothing heavy on this PC." />
       </RadioGroup>
 
-      {mode === "claude" && (s ? (
+      {claudeText(mode) && (s ? (
         <Card className="gap-4 py-4">
           <CardHeader className="px-4">
             <CardTitle className="text-base">Claude Code</CardTitle>
@@ -88,7 +92,7 @@ export default function StartupPage({ initial, onStarted }: { initial: RuntimeSt
         </Card>
       ) : <Skeleton className="h-48 w-full rounded-xl" />)}
 
-      {mode === "server" && (s ? (
+      {onServer(mode) && (s ? (
         <>
           <InferenceServersCard s={s} health={{ ollama: false, comfyui: false, servers: rt.servers }} onSaved={saved} />
           <Card className="gap-4 py-4">
@@ -96,7 +100,10 @@ export default function StartupPage({ initial, onStarted }: { initial: RuntimeSt
               <CardTitle className="text-base">Server models</CardTitle>
               <CardDescription>One model per job. Video models are the switches on each server above.</CardDescription>
             </CardHeader>
-            <CardContent className="px-4"><RolesCard s={s} onSaved={saved} compact /></CardContent>
+            <CardContent className="grid gap-3 px-4">
+              <RolesCard s={s} onSaved={saved} compact mode={mode} />
+              <ServerNeedsDialog autoOpen refreshKey={s} />
+            </CardContent>
           </Card>
         </>
       ) : <Skeleton className="h-48 w-full rounded-xl" />)}

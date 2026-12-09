@@ -2,7 +2,7 @@
 // server voices the characters use. Video models are switched on per server (Inference servers card).
 import { useState } from "react";
 import { LoaderCircle, TriangleAlert } from "lucide-react";
-import { api, Role, ROLES, Settings, SettingsUpdate } from "@/api";
+import { api, Mode, Role, ROLES, Settings, SettingsUpdate } from "@/api";
 import { errText, Field } from "@/components/series/shared";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -12,7 +12,9 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrig
 const NONE = "__none__";
 const key = (server: string, model: string) => `${server}\u0000${model}`;
 
-export function RolesCard({ s, onSaved, compact }: { s: Settings; onSaved: (s: Settings) => void; compact?: boolean }) {
+/** mode: the mode being set up (startup screen); default the saved one. Claude + server needs no script/vision. */
+export function RolesCard({ s, onSaved, compact, mode }: { s: Settings; onSaved: (s: Settings) => void; compact?: boolean; mode?: Mode }) {
+  const claudeWrites = (mode ?? s.mode) === "claude_server";
   const servers = s.servers ?? [];
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -36,7 +38,7 @@ export function RolesCard({ s, onSaved, compact }: { s: Settings; onSaved: (s: S
 
   const body = (
     <div className="grid gap-3">
-      {ROLES.map((r) => {
+      {ROLES.filter((r) => !(claudeWrites && (r.key === "script" || r.key === "vision"))).map((r) => {
         const cur = s.roles?.[r.key];
         const groups = options(r.key);
         return (

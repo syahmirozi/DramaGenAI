@@ -9,6 +9,7 @@ An **AI short-drama generator** as a **desktop app** (Tauri): premise → script
 
 - **This PC (local):** Ollama (scripts, tags, keyframe check), ComfyUI (sheets, keyframes, plates, cover, video), Kokoro (voices). The app starts Ollama + ComfyUI as child processes and stops them when it closes. No Windows services any more.
 - **Claude + this PC (claude):** the Claude Code CLI (`claude -p`, the user's own login) writes scripts, series, tags and checks keyframes (it reads images); ComfyUI (images + local video models) and Kokoro run on the PC. Ollama never starts, so the GPU and RAM are free for ComfyUI.
+- **Claude + server (claude_server):** Claude Code writes and checks (as in Claude mode); images, voices and video run on the servers (only the image + tts roles and a video model are needed there). Nothing heavy on the PC.
 - **Inference server (server):** the user's vLLM / vLLM-Omni servers (2× DGX Spark on the LAN): one server + model per job (script, vision, image, tts) and video models switched on per server. Nothing heavy runs on the PC.
 
 After the choice, the app **checks and installs** everything that mode needs on this PC (`provision.py`, groups in `models_manifest.py`): ComfyUI nodes + models, the audio engine, Ollama models (local mode). Everything the app makes lives in the **data folder** the user picks (`home.py`; pointer `%APPDATA%\DramaGenAI\home.json`): `data/`, `logs/`, `projects/`, `engines/`.
@@ -87,6 +88,7 @@ backend/app/
   openai_client.py   same interface over Chat Completions (structured output, images for vision); also inference servers
   provision.py       startup check + installs (resumable HF downloads, nodes, uv venv, Ollama pulls); CLI: python -m app.provision [group…]
   models_manifest.py every installable group (data only; scripts/download_models.py reads it too)
+  server_needs.py    what the servers still need for the mode (ok / pick / missing + the `vllm serve` command: vLLM can't load models over HTTP)
   transfer.py        export a series (+ episodes) / standalone drama as a .zip, import it (never overwrites: a taken id gets a new one)
   home.py            data folder choice (pointer file), copies settings on switch, never moves projects
   audio_engine.py    client for engines/audio_server.py (:8190, Kokoro + Qwen3-TTS, same API as vLLM-Omni speech)
@@ -178,6 +180,7 @@ UI dev with hot reload: `cd frontend; npm run dev` → http://localhost:5173 (pr
 ## Rules and gotchas
 
 - **The GPU is shared.** Free ComfyUI (`Comfy.free()` / `free_comfy()`) before Ollama calls, and unload Ollama (`llm.free_local()`) before ComfyUI work. Run one model family at a time. The job queue already has a single worker; keep it that way. LLMs and video on an inference server don't touch the local GPU: skip the freeing there (check `isinstance(llm, Ollama)`).
+- **Mode helpers:** `settings_store.on_pc(mode)` (local, claude), `on_server(mode)` (server, claude_server), `claude_text(mode)` (claude, claude_server), `required_roles(mode)`. Use them, not string compares.
 - **Every model follows the mode** (`settings_store.Settings.mode`, chosen at startup). Never call Ollama/ComfyUI/Kokoro or a server directly from a stage: go through `llm.script_llm()` / `llm.vision_llm()` / `llm.free_local()`, `server_media.image()` / `server_media.speech()`, and branch on `mode == "server"` for ComfyUI work (`settings_store.on_pc(mode)` = local or Claude mode: ComfyUI, Kokoro and local video models). In server mode Ollama and ComfyUI are not running; in Claude mode Ollama isn't. Never compare `mode == "local"` to mean "media on this PC".
 - **Claude mode** runs one `claude -p` per LLM request from an empty `data/claude_cwd` with `--tools "" --setting-sources ""` and `--no-session-persistence`. The login is the CLI's (subscription or its own API key); never pass or store a key. Retries are folded into one user turn (`claude_client.to_turn`).
 - **Local image model** (`settings.local.image_model`): `sdxl` (SDXL + IPAdapter) or `qwen_edit` (Qwen-Image-Edit-2511 GGUF, Q3_K_S on 16 GB RAM, + 4-step Lightning LoRA in ComfyUI, `workflows.qwen_edit`). `qwen_edit` takes the server-mode path (`settings_store.ref_images`): same prompts and reference chains, `server_media.image` renders them in ComfyUI, max 3 pictures per request (the plate is dropped when 3 people fill them).

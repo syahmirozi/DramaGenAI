@@ -17,10 +17,14 @@ export function AppDock({ active, health }: { active: string; health: Health | n
   const running = activeJob(useJobs());
   // local mode: Ollama + ComfyUI must be up; Claude mode: ComfyUI + a logged-in CLI; server mode: every server
   const servers = Object.values(health?.servers ?? {});
-  const ok = !health ? null : health.mode === "server" ? servers.length > 0 && servers.every(Boolean)
+  const serversUp = servers.length > 0 && servers.every(Boolean);
+  const ok = !health ? null : health.mode === "server" ? serversUp
+    : health.mode === "claude_server" ? serversUp && !!health.claude
     : health.mode === "claude" ? !!health.claude && health.comfyui : health.ollama && health.comfyui;
   const status = !health ? "" : health.mode === "server"
     ? `Server mode · ${servers.filter(Boolean).length}/${servers.length} servers up`
+    : health.mode === "claude_server"
+      ? `Claude + server · Claude Code ${health.claude ? "ready" : "not logged in"} · ${servers.filter(Boolean).length}/${servers.length} servers up`
     : health.mode === "claude"
       ? `Claude + this PC · Claude Code ${health.claude ? "ready" : "not logged in"} · ComfyUI ${health.comfyui ? "up" : "down"}`
       : `This PC · Ollama ${health.ollama ? "up" : "down"} · ComfyUI ${health.comfyui ? "up" : "down"}`;

@@ -37,7 +37,7 @@ def script_llm(s: Optional[settings_store.Settings] = None) -> LLM:
     s = s or settings_store.load()
     if s.mode == "server":
         return server_chat(*server_role("script", s))
-    if s.mode == "claude":
+    if settings_store.claude_text(s.mode):
         return ClaudeCli(s.claude.model, s.claude.exe, s.claude.effort)
     return Ollama()
 
@@ -46,7 +46,7 @@ def vision_llm(s: Optional[settings_store.Settings] = None) -> LLM:
     s = s or settings_store.load()
     if s.mode == "server":
         return server_chat(*server_role("vision", s))
-    if s.mode == "claude":
+    if settings_store.claude_text(s.mode):
         return ClaudeCli(s.claude.vision_model, s.claude.exe)
     return Ollama(model=config.VISION_MODEL)
 

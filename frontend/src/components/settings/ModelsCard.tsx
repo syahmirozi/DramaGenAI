@@ -2,7 +2,7 @@
 // (extra video models, voices, music, Foley). Missing models install in the background (provision.py).
 import { useCallback, useEffect, useState } from "react";
 import { CircleCheck, Download, HardDriveDownload, LoaderCircle, TriangleAlert } from "lucide-react";
-import { api, LocalEngines, ModelGroup, Settings, SetupStatus } from "@/api";
+import { api, LocalEngines, ModelGroup, onPc, Settings, SetupStatus } from "@/api";
 import { errText, Field } from "@/components/series/shared";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -67,7 +67,7 @@ export function ModelsCard({ s, onSaved }: { s: Settings; onSaved: (s: Settings)
   const toggleSet = (k: string, on: boolean) => save({ video_sets: on ? [...new Set([...sets, k])] : sets.filter((x) => x !== k) });
   const missingNeeded = groups.filter((g) => g.needed && !g.installed);
   const busy = st?.state === "installing";
-  if (s.mode === "server") return null;
+  if (!onPc(s.mode)) return null;  // server modes install nothing on this PC
 
   return (
     <Card className="gap-4 py-4">

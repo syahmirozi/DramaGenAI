@@ -25,8 +25,9 @@ from .schemas import CloudVideoModel
 
 SETTINGS_PATH = config.DATA_DIR / "settings.json"
 
-Mode = Literal["local", "server", "claude"]
-MODE_LABELS = {"local": "This PC", "server": "Inference server", "claude": "Claude + this PC"}
+Mode = Literal["local", "server", "claude", "claude_server"]
+MODE_LABELS = {"local": "This PC", "server": "Inference server", "claude": "Claude + this PC",
+               "claude_server": "Claude + server"}
 Role = Literal["script", "vision", "image", "tts", "voice"]
 ROLES: tuple[Role, ...] = ("script", "vision", "image", "tts")   # required in server mode
 ROLE_LABELS = {"script": "scripts + tags", "vision": "keyframe check", "image": "images", "tts": "voices",
@@ -95,12 +96,27 @@ class ClaudeCode(BaseModel):
 
 def on_pc(mode: str) -> bool:
     """Images, video and voices run on this PC (ComfyUI + Kokoro) in local and Claude mode."""
-    return mode != "server"
+    return mode in ("local", "claude")
+
+
+def on_server(mode: str) -> bool:
+    """Images, video and voices run on the inference servers (server and Claude + server mode)."""
+    return mode in ("server", "claude_server")
+
+
+def claude_text(mode: str) -> bool:
+    """Scripts, tags and the keyframe check run on Claude Code (Claude + this PC, Claude + server)."""
+    return mode in ("claude", "claude_server")
 
 
 def ref_images(s: "Settings") -> bool:
     """Images come from a reference-editing model ("Picture n" prompts): the server's, or Qwen-Image-Edit here."""
-    return s.mode == "server" or s.local.image_model == "qwen_edit"
+    return on_server(s.mode) or s.local.image_model == "qwen_edit"
+
+
+def required_roles(mode: str) -> tuple:
+    """Server roles a mode needs (Claude + server: Claude does the text, so only images and voices)."""
+    return {"server": ROLES, "claude_server": ("image", "tts")}.get(mode, ())
 
 
 class Settings(BaseModel):
@@ -282,9 +298,10 @@ def check(s: Settings, roles: Optional[set] = None) -> None:
 
 
 def server_issues(s: Settings) -> list[str]:
-    """What's missing before server mode can run every stage (empty = ready)."""
-    out = [f"choose a server model for {ROLE_LABELS[r]}" for r in ROLES if not s.role(r)]
-    for r in ROLES:  # a model the server stopped serving (seen at its last test)
+    """What's missing before server mode (or Claude + server) can run every stage (empty = ready)."""
+    roles = required_roles(s.mode) or ROLES
+    out = [f"choose a server model for {ROLE_LABELS[r]}" for r in roles if not s.role(r)]
+    for r in roles:  # a model the server stopped serving (seen at its last test)
         if (got := s.role(r)) and got[0].models and got[1] not in got[0].models:
             out.append(f"{got[0].label} no longer serves {got[1]!r} ({ROLE_LABELS[r]})")
     if not any(x.video_models for x in s.servers):
@@ -335,7 +352,7 @@ def update(u: SettingsUpdate) -> Settings:
 
 def describe_llm(s: Settings, role: Literal["script", "qc"]) -> dict:
     """{provider, model} for display (Analytics, health); never includes a key."""
-    if s.mode == "claude":
+    if claude_text(s.mode):
         return {"provider": "claude", "model": s.claude.model if role == "script" else s.claude.vision_model}
     r = s.role("script" if role == "script" else "vision") if s.mode == "server" else None
     if r:

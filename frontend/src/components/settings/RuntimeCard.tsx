@@ -2,10 +2,11 @@
 // the workspace folder, where the local engines are installed and (Claude mode) the Claude Code models.
 import { useState } from "react";
 import { Cpu, FolderOpen, LoaderCircle, Server, Sparkles, TriangleAlert } from "lucide-react";
-import { api, LocalEngines, Mode, RuntimeStatus, Settings, SettingsUpdate } from "@/api";
+import { api, claudeText, LocalEngines, Mode, onPc, onServer, RuntimeStatus, Settings, SettingsUpdate } from "@/api";
 import { ConfirmButton, errText, Field } from "@/components/series/shared";
 import { ClaudeCard } from "@/components/settings/ClaudeCard";
 import { DataFolderField } from "@/components/settings/DataFolderField";
+import { ServerNeedsDialog } from "@/components/settings/ServerNeedsDialog";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -15,12 +16,14 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Separator } from "@/components/ui/separator";
 import { Switch } from "@/components/ui/switch";
 
-export const MODE_LABEL: Record<Mode, string> = { local: "This PC", claude: "Claude + this PC", server: "Your servers" };
-const MODE_ICON = { local: Cpu, claude: Sparkles, server: Server };
+export const MODE_LABEL: Record<Mode, string> = { local: "This PC", claude: "Claude + this PC", server: "Your servers",
+  claude_server: "Claude + server" };
+const MODE_ICON = { local: Cpu, claude: Sparkles, server: Server, claude_server: Sparkles };
 const SWITCH_NOTE: Record<Mode, string> = {
   local: "Ollama and ComfyUI are started on this PC (ComfyUI can take a few minutes); every job runs locally.",
   claude: "Claude Code writes scripts and checks keyframes; ComfyUI is started for images and video, Ollama is stopped.",
   server: "Ollama and ComfyUI are stopped; every job runs on your servers. Episodes using local video models need a server video model.",
+  claude_server: "Claude Code writes scripts and checks keyframes; images, voices and video run on your servers. Nothing heavy runs on this PC.",
 };
 
 export function RuntimeCard({ s, rt, onSaved, onRuntime }: {
@@ -35,7 +38,7 @@ export function RuntimeCard({ s, rt, onSaved, onRuntime }: {
     try { await fn(); } catch (e) { setErr(errText(e)); } finally { setBusy(null); }
   };
   const save = (data: SettingsUpdate, what = "save") => run(what, async () => onSaved(await api.settings_put(data)));
-  const others = (["local", "claude", "server"] as Mode[]).filter((m) => m !== s.mode);
+  const others = (["local", "claude", "server", "claude_server"] as Mode[]).filter((m) => m !== s.mode);
   const Icon = MODE_ICON[s.mode];
   const wsPending = (s.workspace ?? "") !== "" && s.workspace !== s.workspace_active;
 
@@ -92,7 +95,8 @@ export function RuntimeCard({ s, rt, onSaved, onRuntime }: {
           {wsPending && <p className="text-xs text-warning">Restart the app to use {s.workspace}.</p>}
         </form>
 
-        {s.mode === "claude" && (
+        {onServer(s.mode) && <ServerNeedsDialog refreshKey={s} />}
+        {claudeText(s.mode) && (
           <>
             <Separator />
             <span className="text-sm font-medium">Claude Code</span>
@@ -100,7 +104,7 @@ export function RuntimeCard({ s, rt, onSaved, onRuntime }: {
           </>
         )}
 
-        {s.mode !== "server" && (
+        {onPc(s.mode) && (
           <>
             <Separator />
             <form className="grid gap-3" onSubmit={(e) => { e.preventDefault(); save({ local }, "local"); }}>

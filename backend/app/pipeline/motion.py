@@ -162,7 +162,7 @@ async def generate_clips(project: Project, shot_ids: Optional[list[str]] = None,
     if key not in VIDEO_MODELS and not cloud:
         raise ValueError(f"video mode {key!r} doesn't render clips")
     mode = settings_store.load().mode
-    if mode == "server" and key in VIDEO_MODELS:
+    if settings_store.on_server(mode) and key in VIDEO_MODELS:
         raise ValueError(f"{VIDEO_MODELS[key].label} runs on this PC, but the app is in server mode: "
                          "pick a server video model for this episode")
     if settings_store.on_pc(mode) and cloud and cloud.provider == "server":

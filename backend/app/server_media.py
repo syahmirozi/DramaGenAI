@@ -43,8 +43,8 @@ def _error(r: httpx.Response) -> str:
 
 def image_model(s: Optional[settings_store.Settings] = None) -> str:
     s = s or settings_store.load()
-    if s.mode != "server":
-        return f"comfyui:{workflows.QWEN_EDIT_UNET}"
+    if not settings_store.on_server(s.mode):
+        return f"comfyui:{workflows.qwen_edit_unet()}"
     srv, model = llm.server_role("image", s)
     return f"{srv.label}:{model}"
 
@@ -52,7 +52,7 @@ def image_model(s: Optional[settings_store.Settings] = None) -> str:
 def max_refs(s: Optional[settings_store.Settings] = None) -> int:
     """How many reference pictures one request takes (Qwen-Image-Edit in ComfyUI: 3)."""
     s = s or settings_store.load()
-    return 8 if s.mode == "server" else workflows.QWEN_EDIT_MAX_REFS
+    return 8 if settings_store.on_server(s.mode) else workflows.QWEN_EDIT_MAX_REFS
 
 
 async def _local_image(prompt: str, dest: Path, refs: list[Path], size: str, seed: Optional[int],
@@ -77,7 +77,7 @@ async def image(prompt: str, dest: Path, *, refs: Optional[list[Path]] = None, s
     """Render one image with the server's image model (or Qwen-Image-Edit on this PC) and save it as PNG."""
     s = s or settings_store.load()
     refs = [p for p in refs or [] if p and Path(p).is_file()]
-    if s.mode != "server":
+    if not settings_store.on_server(s.mode):
         return await _local_image(prompt, dest, [Path(p) for p in refs], size, seed, negative)
     srv, model = llm.server_role("image", s)
     base, who = srv.url_for(model), f"{srv.label} ({model})"

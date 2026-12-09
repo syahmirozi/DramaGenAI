@@ -94,6 +94,14 @@ async def runtime_start(data: RuntimeStart):
         raise HTTPException(400, str(exc))
 
 
+@app.get("/api/servers/needs")
+def servers_needs():
+    """Server modes: each job's model on the servers (ok / pick one a server lists / missing: the serve
+    command to run on the server, since vLLM can't load models over HTTP)."""
+    from . import server_needs
+    return server_needs.needs()
+
+
 @app.get("/api/setup")
 async def setup_status():
     """The startup check: install progress and every model group (installed / needed by this mode)."""

@@ -30,7 +30,8 @@ log = logging.getLogger(__name__)
 START_TIMEOUT_S = {"ollama": 60, "comfyui": 600, "audio": 240}
 AUDIO_URL = os.environ.get("AUDIO_URL", "http://127.0.0.1:8190")
 # engines each mode runs on this PC (server mode: none)
-MODE_ENGINES = {"local": ("ollama", "comfyui", "audio"), "claude": ("comfyui", "audio"), "server": ()}
+MODE_ENGINES = {"local": ("ollama", "comfyui", "audio"), "claude": ("comfyui", "audio"), "server": (),
+                "claude_server": ()}
 
 
 class EngineStatus(BaseModel):
@@ -184,12 +185,14 @@ class Runtime:
             s = settings_store.update(upd)
             want = MODE_ENGINES[mode]
             self.stop_engines(set(self.engines) - set(want))  # e.g. Claude mode: Ollama would only hold RAM
+            if settings_store.claude_text(mode) and not want:  # Claude + server: only the CLI to check
+                await self.check_claude(s)
             if want:
                 # new ComfyUI nodes are installed before ComfyUI starts (pip can't replace loaded files)
                 await provisioner.install(s, kinds={"node"})
                 # the audio engine starts now if installed (it serves whichever voice models are present)
                 await asyncio.gather(*(self._start_engine(n, s) for n in want),
-                                     *([self.check_claude(s)] if mode == "claude" else []))
+                                     *([self.check_claude(s)] if settings_store.claude_text(mode) else []))
                 from .provision import missing
                 provisioner.start(s, after=lambda: self._start_engine("audio", settings_store.load()),
                                   pending=bool(await missing(s)))
@@ -229,19 +232,24 @@ class Runtime:
         for (x, _), ok in zip(pairs, checks):
             servers[x.id] = servers[x.id] and ok
         issues: list[str] = []
-        if s.mode == "server":
+        if settings_store.on_server(s.mode):
             issues = settings_store.server_issues(s)
-            used = {ref.server for ref in s.roles.values()} | {x.id for x in s.servers if x.video_models}
+            needed = settings_store.required_roles(s.mode)
+            used = ({ref.server for r, ref in s.roles.items() if r in needed}
+                    | {x.id for x in s.servers if x.video_models})
             issues += [f"{x.label} doesn't answer" for x in s.servers if x.id in used and not servers.get(x.id)]
+            if s.mode == "claude_server" and self.claude and self.claude.get("error"):
+                issues.append(f"Claude Code: {self.claude['error']}")
         elif self.started:
             used = set(MODE_ENGINES[s.mode])
             issues = [f"{e.name}: {e.error}" for e in self.engines.values()
                       if e.name in used and e.state == "failed" and e.error]
-            if s.mode == "claude" and self.claude and self.claude.get("error"):
+            if settings_store.claude_text(s.mode) and self.claude and self.claude.get("error"):
                 issues.append(f"Claude Code: {self.claude['error']}")
         return RuntimeStatus(mode=s.mode, started=self.started, ask_on_start=s.ask_on_start,
                              engines=list(self.engines.values()), servers=servers, issues=issues,
-                             claude=self.claude if s.mode == "claude" else None, setup=provisioner.status)
+                             claude=self.claude if settings_store.claude_text(s.mode) else None,
+                             setup=provisioner.status)
 
     def require_started(self) -> None:
         """Jobs need a chosen mode (the desktop app asks at startup)."""

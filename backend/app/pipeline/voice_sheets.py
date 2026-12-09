@@ -35,7 +35,7 @@ def describe(c: Character) -> str:
 async def design_engine(s: Optional[settings_store.Settings] = None) -> Optional[str]:
     """'local' (audio engine), 'server' (voice design role) or None (no designed voices: named voices)."""
     s = s or settings_store.load()
-    if s.mode == "server":
+    if settings_store.on_server(s.mode):
         return "server" if s.role("voice") else None
     if s.local.voice_engine != "qwen3":
         return None

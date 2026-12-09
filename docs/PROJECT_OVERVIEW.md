@@ -37,6 +37,7 @@ flowchart TD
 | — | **Startup check + installs** | ✅ Built, installer live-tested (audio engine venv, Qwen3-TTS models) | After the mode is picked: missing nodes/models/engine/Ollama models install with progress; Settings → Models on this PC |
 | — | **Voices: Qwen3-TTS voice sheets, Higgs TTS 3 on servers** | ✅ Built, local voices live-tested (Higgs not yet: needs it on a Spark) | Designed voice per character (~30 s) + clone per line (~8 s); Higgs emotion tags; Kokoro fallback |
 | — | **Music (ACE-Step 1.5) + Foley (HunyuanVideo-Foley)** | ✅ Built, score live-tested; Foley in the EP1 run | Sound stage; Foley under the dialogue, score unless music was uploaded. Clips with their own sound (LTX-2.3) skip Foley and their audio is mixed instead |
+| — | **Claude + server mode** | ✅ Built (server media paths not live-tested beyond video) | Claude writes + checks; images/voices/video on vLLM-Omni. "What your servers need" dialog lists missing models with the `vllm serve` command (vLLM can't load models remotely) |
 | — | **Export / import** | ✅ Built | Series (with episodes) or standalone drama as one .zip; Import on the Series page; a taken id is imported as a copy |
 | — | **Data folder + multi-URL servers** | ✅ Built | Everything in a folder the user picks; one server entry per machine with a URL per vLLM port |
 | — | Video model upgrade | ✅ Done | Wan 2.2 14B + LTX-2.3 HQ added; comparison page |
@@ -54,7 +55,7 @@ flowchart TD
 
 | Setting | Value | Where |
 |---|---|---|
-| Mode | Asked at every start (can be remembered); `local` = Ollama + ComfyUI + Kokoro, `claude` = Claude Code CLI for text + QC with ComfyUI + Kokoro, `server` = vLLM roles | Startup screen / Settings |
+| Mode | Asked at every start (can be remembered); `local` = Ollama + ComfyUI + Kokoro, `claude` = Claude Code CLI for text + QC with ComfyUI + Kokoro, `server` = vLLM roles, `claude_server` = Claude for text + QC, vLLM for images/voices/video | Startup screen / Settings |
 | Claude mode models | `sonnet` for scripts and keyframe check, CLI default effort | Settings → Claude Code |
 | Server roles | script, vision, image, tts: one server + model each; voices mapped per gender | Settings → Server models |
 | Server image sizes | face 1024², body/keyframe/plate/cover 768×1344 | `config.SERVER_SIZES` |
