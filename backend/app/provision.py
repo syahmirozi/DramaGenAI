@@ -66,8 +66,56 @@ class GroupInfo(BaseModel):
 
 # ---------- paths ----------
 
+class ComfyLayout(BaseModel):
+    """Where a running ComfyUI keeps things (ComfyUI Desktop and portable builds differ from a git install)."""
+    models: Path
+    custom_nodes: Path
+    python: Optional[Path] = None
+
+
+_layout: Optional[ComfyLayout] = None   # from the running ComfyUI, when it answers
+
+
+def _python_near(base: Path) -> Optional[Path]:
+    """ComfyUI's Python next to its base folder (Desktop: .venv; git: venv; portable: python_embeded)."""
+    for p in (base / ".venv" / "Scripts" / "python.exe", base / "venv" / "Scripts" / "python.exe",
+              base / "python_embeded" / "python.exe", base.parent / "python_embeded" / "python.exe",
+              base / ".venv" / "bin" / "python", base / "venv" / "bin" / "python"):
+        if p.is_file():
+            return p
+    return None
+
+
+async def discover_comfy() -> Optional[ComfyLayout]:
+    """Ask the ComfyUI at the configured URL for its folders (GET /internal/folder_paths)."""
+    global _layout
+    try:
+        async with httpx.AsyncClient(timeout=5) as c:
+            r = await c.get(f"{config.COMFY_URL}/internal/folder_paths")
+        fp = r.json() if r.status_code == 200 else None
+        models = Path((fp.get("checkpoints") or [])[0]).parent
+        nodes = Path((fp.get("custom_nodes") or [])[0])
+    except (httpx.HTTPError, ValueError, AttributeError, IndexError, TypeError):
+        return _layout
+    _layout = ComfyLayout(models=models, custom_nodes=nodes, python=_python_near(nodes.parent))
+    return _layout
+
+
 def comfy_models(s: settings_store.Settings) -> Path:
-    return Path(os.environ.get("COMFY_MODELS") or Path(s.local.comfy_dir) / "models")
+    if os.environ.get("COMFY_MODELS"):
+        return Path(os.environ["COMFY_MODELS"])
+    return _layout.models if _layout else Path(s.local.comfy_dir) / "models"
+
+
+def comfy_nodes(s: settings_store.Settings) -> Path:
+    return _layout.custom_nodes if _layout else Path(s.local.comfy_dir) / "custom_nodes"
+
+
+def comfy_python(s: settings_store.Settings) -> Optional[Path]:
+    p = Path(s.local.comfy_python)
+    if p.is_file():
+        return p
+    return _layout.python if _layout else None
 
 
 def audio_dir() -> Path:
@@ -117,7 +165,7 @@ def present(item: tuple, s: settings_store.Settings, ollama_tags: Optional[set] 
     if kind == "hf":
         return (comfy_models(s) / item[3] / item[4]).is_file()
     if kind == "node":
-        return (Path(s.local.comfy_dir) / "custom_nodes" / item[1]).is_dir()
+        return (comfy_nodes(s) / item[1]).is_dir()
     if kind == "ollama":
         if ollama_tags is None:
             return None
@@ -173,6 +221,7 @@ async def ollama_tags() -> Optional[set]:
 async def groups(s: settings_store.Settings) -> list[GroupInfo]:
     """Every group with installed/needed flags (Settings → Models on this PC)."""
     tags = await ollama_tags()
+    await discover_comfy()
     need = set(needed_groups(s))
     out = []
     for g in GROUPS.values():
@@ -186,6 +235,7 @@ async def missing(s: settings_store.Settings, keys: Optional[list[str]] = None) 
     """(group, item) still to install for `keys` (default: what the mode needs); Ollama items count as missing
     when Ollama can't be asked yet (they are checked again right before pulling)."""
     tags = await ollama_tags()
+    await discover_comfy()
     out, seen = [], set()
     for k in keys if keys is not None else needed_groups(s):
         for item in GROUPS[k].items:
@@ -277,12 +327,13 @@ async def _hf_dir(repo: str, dest: Path, st: ItemStatus) -> None:
 
 
 def comfy_problem(s: settings_store.Settings) -> Optional[str]:
-    """Why ComfyUI nodes/models can't be installed here (None = ComfyUI is where Settings says)."""
+    """Why ComfyUI nodes/models can't be installed here (None = ComfyUI is where Settings says, or it runs)."""
     d, py = Path(s.local.comfy_dir), Path(s.local.comfy_python)
-    if (d / "main.py").is_file() and py.is_file():
+    if _layout or ((d / "main.py").is_file() and py.is_file()):
         return None
-    return (f"ComfyUI isn't installed at {d} (no main.py or {py.name} there). Install ComfyUI and set its folder "
-            "in Settings → This PC, or pick Claude + server / Inference server to render on your servers")
+    return (f"ComfyUI isn't installed at {d} and doesn't answer at {config.COMFY_URL}. Using ComfyUI Desktop or "
+            "another install? Start it and enter its URL in Settings → This PC (if it uses port 8000, change it: "
+            "DramaGenAI uses 8000). Or pick Claude + server / Inference server to render on your servers")
 
 
 def _run(cmd: list, cwd: Optional[Path] = None, timeout: int = 3600) -> None:
@@ -299,13 +350,17 @@ def _run(cmd: list, cwd: Optional[Path] = None, timeout: int = 3600) -> None:
 
 
 async def _node(folder: str, url: str, s: settings_store.Settings) -> None:
-    dest = Path(s.local.comfy_dir) / "custom_nodes" / folder
+    dest = comfy_nodes(s) / folder
+    python = comfy_python(s)
+    if not python:  # e.g. ComfyUI Desktop with its Python somewhere we can't see
+        raise RuntimeError(f"install {folder} with ComfyUI Manager (Custom Nodes Manager → search it), then restart "
+                           "ComfyUI")
     if not shutil.which("git"):
         raise RuntimeError("git is not installed (needed for ComfyUI nodes): install Git for Windows")
     await asyncio.to_thread(_run, ["git", "clone", "--depth", "1", url, dest])
     req = dest / "requirements.txt"
     if req.is_file():
-        await asyncio.to_thread(_run, [s.local.comfy_python, "-m", "pip", "install", "-r", req])
+        await asyncio.to_thread(_run, [python, "-m", "pip", "install", "-r", req])
 
 
 async def _uv(st: ItemStatus) -> Path:

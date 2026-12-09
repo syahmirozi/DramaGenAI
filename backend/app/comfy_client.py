@@ -16,8 +16,8 @@ class ComfyError(RuntimeError):
 
 
 class Comfy:
-    def __init__(self, url: str = config.COMFY_URL, poll_s: float = 1.5):
-        self.url = url.rstrip("/")
+    def __init__(self, url: Optional[str] = None, poll_s: float = 1.5):
+        self.url = (url or config.COMFY_URL).rstrip("/")  # Settings → This PC → ComfyUI URL
         self.poll_s = poll_s
         self.client_id = uuid.uuid4().hex
 

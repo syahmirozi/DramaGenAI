@@ -177,7 +177,7 @@ export interface Voices { female: string[]; male: string[]; narrator?: string | 
 /** image_model: SDXL + IPAdapter, or Qwen-Image-Edit-2511 with the sheets as "Picture n" references.
  *  video_sets: extra local video models kept installed (null = the ones on disk). */
 export interface LocalEngines {
-  ollama_exe: string; comfy_dir: string; comfy_python: string; image_model: "sdxl" | "qwen_edit";
+  ollama_exe: string; comfy_dir: string; comfy_python: string; comfy_url?: string; image_model: "sdxl" | "qwen_edit";
   video_sets?: string[] | null; voice_engine: "qwen3" | "kokoro"; music: boolean; foley: boolean;
 }
 /** Startup check + installs (GET /api/setup, RuntimeStatus.setup). */

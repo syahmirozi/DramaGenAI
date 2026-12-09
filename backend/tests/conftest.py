@@ -57,7 +57,8 @@ def _no_real_audio_engine(monkeypatch, request):
 def _no_real_engines(monkeypatch):
     """The app may be running on this PC (ComfyUI :8188, Ollama, the audio engine): tests must never send it
     work. Point every engine URL at a closed port, so a test that forgets a fake fails fast instead."""
-    from app import comfy_client, ollama_client, runtime
+    from app import comfy_client, ollama_client, provision, runtime
+    monkeypatch.setattr(provision, "_layout", None)  # no ComfyUI folders learned from a real ComfyUI
     comfy, ollama, audio = "http://127.0.0.1:9", "http://127.0.0.1:7", "http://127.0.0.1:13"  # closed ports
     monkeypatch.setattr(config, "COMFY_URL", comfy)
     monkeypatch.setattr(config, "OLLAMA_URL", ollama)

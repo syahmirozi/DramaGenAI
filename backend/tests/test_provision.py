@@ -145,4 +145,26 @@ async def test_no_comfyui_means_no_comfy_downloads_and_a_clear_message(monkeypat
         "comfy_dir": str(tmp_path / "nowhere"), "comfy_python": str(tmp_path / "nowhere" / "python.exe")})))
     st = await provision.provisioner.install(s, keys=["wan5b"])
     assert st.state == "failed" and "ComfyUI isn't installed" in st.message and "Claude + server" in st.message
-    assert fetched == [] and not (tmp_path / "nowhere").exists()
+    assert not [u for u in fetched if "huggingface" in u] and not (tmp_path / "nowhere").exists()
+
+
+async def test_a_running_comfyui_desktop_tells_where_models_and_nodes_go(monkeypatch, tmp_path):
+    """ComfyUI Desktop keeps models/custom_nodes in its own base folder: ask the running ComfyUI."""
+    base = tmp_path / "Documents" / "ComfyUI"
+    (base / ".venv" / "Scripts").mkdir(parents=True)
+    (base / ".venv" / "Scripts" / "python.exe").write_text("")
+
+    def handler(req):
+        if req.url.path.endswith("/internal/folder_paths"):
+            return httpx.Response(200, json={"checkpoints": [str(base / "models" / "checkpoints")],
+                                             "custom_nodes": [str(base / "custom_nodes")]})
+        return httpx.Response(200, content=b"weights")
+    mock_http(monkeypatch, handler)
+    s = settings_store.load()
+    s = settings_store.update(SettingsUpdate(mode="claude", local=s.local.model_copy(update={
+        "comfy_dir": str(tmp_path / "not-here"), "comfy_python": str(tmp_path / "not-here" / "python.exe")})))
+    layout = await provision.discover_comfy()
+    assert layout.models == base / "models" and layout.python == base / ".venv" / "Scripts" / "python.exe"
+    assert provision.comfy_problem(s) is None
+    await provision.provisioner.install(s, keys=["wan5b"])
+    assert (base / "models" / "vae" / "wan2.2_vae.safetensors").read_bytes() == b"weights"

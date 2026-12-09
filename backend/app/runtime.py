@@ -97,6 +97,12 @@ async def _wmi_ok(python: str, timeout: float = 20) -> bool:
         return True  # can't tell: let the normal start report what's wrong
 
 
+def apply_comfy_url(s: settings_store.Settings) -> None:
+    """Settings → This PC → ComfyUI URL (the COMFY_URL env var still wins)."""
+    if not os.environ.get("COMFY_URL") and s.local.comfy_url:
+        config.COMFY_URL = s.local.comfy_url.strip().rstrip("/")
+
+
 class Runtime:
     def __init__(self):
         self.started = False
@@ -137,7 +143,9 @@ class Runtime:
             st.state, st.error = "stopped", None  # not installed (yet): Kokoro runs in-process meanwhile
             return
         if not Path(cmd[0]).is_file() or not cwd.is_dir():
-            st.state, st.error = "failed", f"not found: {cmd[0]} (set the path in Settings → This PC)"
+            from .provision import comfy_problem
+            st.state, st.error = "failed", ((name == "comfyui" and comfy_problem(s))
+                                            or f"not found: {cmd[0]} (set the path in Settings → This PC)")
             return
         if name == "comfyui" and not await _wmi_ok(cmd[0]):
             st.state, st.error = "failed", WMI_HUNG
@@ -183,6 +191,7 @@ class Runtime:
         async with self._lock:
             upd = settings_store.SettingsUpdate(mode=mode, ask_on_start=ask_on_start)
             s = settings_store.update(upd)
+            apply_comfy_url(s)
             want = MODE_ENGINES[mode]
             self.stop_engines(set(self.engines) - set(want))  # e.g. Claude mode: Ollama would only hold RAM
             if settings_store.claude_text(mode) and not want:  # Claude + server: only the CLI to check

@@ -142,6 +142,8 @@ def put_settings(data: settings_store.SettingsUpdate):
         s = settings_store.update(data)
     except ValueError as exc:  # a role pointing at a model the server doesn't serve: nothing is saved
         raise HTTPException(400, str(exc))
+    from .runtime import apply_comfy_url
+    apply_comfy_url(s)  # a new ComfyUI URL counts right away
     return settings_store.public(s)
 
 
@@ -349,6 +351,11 @@ def _apply_workspace() -> None:
 
 
 _apply_workspace()
+try:
+    from .runtime import apply_comfy_url
+    apply_comfy_url(settings_store.load())
+except Exception:  # unreadable settings: keep the default URL
+    pass
 config.PROJECTS_DIR.mkdir(parents=True, exist_ok=True)
 app.mount("/files", StaticFiles(directory=config.PROJECTS_DIR), name="files")
 

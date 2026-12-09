@@ -126,7 +126,12 @@ export function RuntimeCard({ s, rt, onSaved, onRuntime }: {
                 <Input id="rt-ol" value={local.ollama_exe} onChange={(e) => setLocal({ ...local, ollama_exe: e.target.value })}
                   onBlur={() => save({ local }, "local")} />
               </Field>
-              <Field label="ComfyUI folder" htmlFor="rt-cd">
+              <Field label="ComfyUI URL" htmlFor="rt-cu"
+                hint="Using ComfyUI Desktop or another install? Start it and enter its address here: the app uses it as is and puts models and nodes where it says. If it runs on port 8000, change its port (DramaGenAI uses 8000).">
+                <Input id="rt-cu" value={local.comfy_url ?? ""} placeholder="http://127.0.0.1:8188"
+                  onChange={(e) => setLocal({ ...local, comfy_url: e.target.value })} onBlur={() => save({ local }, "local")} />
+              </Field>
+              <Field label="ComfyUI folder" htmlFor="rt-cd" hint="Only needed if the app should start ComfyUI itself.">
                 <Input id="rt-cd" value={local.comfy_dir} onChange={(e) => setLocal({ ...local, comfy_dir: e.target.value })}
                   onBlur={() => save({ local }, "local")} />
               </Field>

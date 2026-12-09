@@ -75,6 +75,9 @@ class LocalEngines(BaseModel):
     ollama_exe: str = str(config.OLLAMA_EXE)
     comfy_dir: str = str(config.COMFY_DIR)
     comfy_python: str = str(config.COMFY_PYTHON)
+    # where ComfyUI answers: the app starts it there from comfy_dir, or uses one that already runs
+    # (ComfyUI Desktop, portable, another folder): its models/custom_nodes folders are asked from it
+    comfy_url: str = config.COMFY_URL
     # images on this PC: SDXL + IPAdapter (fast), or Qwen-Image-Edit-2511 with the sheets/plate as
     # "Picture n" references (the same prompts and reference chains as server mode)
     image_model: Literal["sdxl", "qwen_edit"] = "sdxl"

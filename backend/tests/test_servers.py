@@ -222,7 +222,7 @@ async def test_runtime_local_mode_uses_running_engines_and_reports_missing(monke
     st = await rt.start("local", ask_on_start=False)
     states = {e.name: e for e in st.engines}
     assert states["ollama"].state == "external" and states["comfyui"].state == "failed"
-    assert "not found" in states["comfyui"].error and st.issues and not settings_store.load().ask_on_start
+    assert "isn't installed" in states["comfyui"].error and st.issues and not settings_store.load().ask_on_start
     rt.stop_engines()  # never touches the external Ollama
     assert {e.name: e.state for e in rt.engines.values()} == {"ollama": "external", "comfyui": "stopped", "audio": "stopped"}
 
