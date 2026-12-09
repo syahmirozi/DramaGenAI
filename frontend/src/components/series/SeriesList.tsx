@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import { CircleCheck, Clapperboard, Film, LoaderCircle, Plus } from "lucide-react";
+import { CircleCheck, Clapperboard, Film, FileUp, LoaderCircle, Plus } from "lucide-react";
+import { toast } from "sonner";
 import { api, fileUrl, Job, Project, seriesFileUrl, SeriesDetail } from "@/api";
 import { PageHeader } from "@/components/PageHeader";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -10,11 +11,11 @@ import { Card } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { activeJob, useJobEvents, useJobs } from "@/lib/jobs";
-import { href } from "@/lib/router";
+import { href, navigate } from "@/lib/router";
 import { CoverImage } from "./CoverImage";
 import { NewDramaDialog } from "./NewDramaDialog";
 import { NewSeriesDialog } from "./NewSeriesDialog";
-import { errText, modeLabel, timeAgo, toastError } from "./shared";
+import { errText, FilePickButton, modeLabel, timeAgo, toastError } from "./shared";
 
 const ownedBy = (sid: string) => (id: string) => id === sid || id.startsWith(sid + "-ep");
 
@@ -34,10 +35,24 @@ export function SeriesList() {
   useJobEvents((j) => j.status !== "running", load);
 
   const newSeries = <Button><Plus /> New series</Button>;
+  const [importing, setImporting] = useState(false);
+  const importZip = async (f: File) => {  // a series or drama exported on another PC
+    setImporting(true);
+    try {
+      const r = await api.importItem(f);
+      toast.success(`Imported ${r.title}${r.renamed_from ? " (as a copy: it already exists here)" : ""}`);
+      navigate(r.kind === "series" ? `series/${r.id}` : `episode/${r.id}`);
+    } catch (e) { toastError(e); } finally { setImporting(false); }
+  };
   return (
     <div className="space-y-8">
       <section>
-        <PageHeader title="Series" description="Multi-episode vertical dramas" actions={<NewSeriesDialog trigger={newSeries} />} />
+        <PageHeader title="Series" description="Multi-episode vertical dramas" actions={<>
+          <FilePickButton accept=".zip" variant="outline" disabled={importing} onFile={importZip}>
+            {importing ? <LoaderCircle className="animate-spin" /> : <FileUp />} Import
+          </FilePickButton>
+          <NewSeriesDialog trigger={newSeries} />
+        </>} />
         {seriesErr && (
           <Alert variant="destructive" className="mb-4">
             <AlertTitle>Couldn't load series</AlertTitle>

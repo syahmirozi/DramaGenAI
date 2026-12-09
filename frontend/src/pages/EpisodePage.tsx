@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Clapperboard, LoaderCircle, Rocket, Save, ScrollText } from "lucide-react";
+import { Clapperboard, Download, LoaderCircle, Rocket, Save, ScrollText } from "lucide-react";
 import { toast } from "sonner";
 import { api, Project, SeriesDetail, Stage, Story } from "@/api";
 import { modeHint, useVideoModes } from "@/lib/videoModes";
@@ -123,6 +123,11 @@ function EpisodeEditor({ pid }: { pid: string }) {
               trigger={<Button size="sm" variant="outline" disabled={busy}><Clapperboard /> Turn into series</Button>} />
           )}
           <Button asChild size="sm" variant="outline"><a href={publishHref}><Rocket /> Publish…</a></Button>
+          {!project.series_id && (
+            <Button asChild size="sm" variant="outline" title="Download this drama as a .zip (Import it on another PC)">
+              <a href={api.exportUrl("project", project.id)} download><Download /> Export</a>
+            </Button>
+          )}
         </>}>
         <EpisodeCrumbs project={project} series={series} />
       </PageHeader>

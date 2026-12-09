@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { BookOpen, Clapperboard, ImageIcon, LoaderCircle, MapPin, Rocket, Sparkles, Users } from "lucide-react";
+import { BookOpen, Clapperboard, Download, ImageIcon, LoaderCircle, MapPin, Rocket, Sparkles, Users } from "lucide-react";
 import { api, seriesFileUrl, SeriesDetail } from "@/api";
 import { JobBar } from "@/components/JobBar";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -83,6 +83,9 @@ export function SeriesDetailView({ sid }: { sid: string }) {
             <Badge variant="outline">{modeLabel(series.video_mode)}</Badge>
             <Badge variant="outline">{series.storyline.length || series.episode_count} × {series.episode_seconds}s</Badge>
             <Button asChild size="xs" variant="ghost"><a href={href(`publish/${series.id}`)}><Rocket /> Publish…</a></Button>
+            <Button asChild size="xs" variant="ghost" title="Download the series with every episode as a .zip (Import it on another PC)">
+              <a href={api.exportUrl("series", series.id)} download><Download /> Export</a>
+            </Button>
           </div>
         </div>
       </header>

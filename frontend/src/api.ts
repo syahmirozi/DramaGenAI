@@ -209,6 +209,8 @@ export interface RuntimeStatus {
 export interface HomeInfo {
   home: string; default: string; chosen?: string | null; from_env: boolean; first_run: boolean; restart_needed: boolean;
 }
+/** POST /api/import: what was imported (a taken id gets a new one: renamed_from is the id in the zip). */
+export interface ImportResult { kind: "series" | "project"; id: string; title: string; renamed_from?: string | null; files: number }
 export interface ServerTest { ok: boolean; models: { id: string; chat: boolean; url: string }[]; voices: string[]; errors?: string[]; settings: Settings }
 
 // ---------- analytics ----------
@@ -341,6 +343,9 @@ export const api = {
   saveStory: (id: string, story: Story) => req<Project>("PUT", `/api/projects/${id}/story`, story),
   run: (id: string, stage: Stage, opts: { shot_ids?: string[]; char_ids?: string[]; qc?: boolean } = {}) =>
     req<Job>("POST", `/api/projects/${id}/run/${stage}`, opts),
+  /** Export (download link) and import of a series / standalone drama as a .zip, to move it to another PC. */
+  exportUrl: (kind: "series" | "project", id: string) => `/api/${kind === "series" ? "series" : "projects"}/${encodeURIComponent(id)}/export`,
+  importItem: (file: File) => req<ImportResult>("POST", "/api/import", upload(file)),
   uploadMusic: (id: string, file: File) => req<Project>("POST", `/api/projects/${id}/music`, upload(file)),
   removeMusic: (id: string) => req<Project>("DELETE", `/api/projects/${id}/music`),
   syncCharacters: (id: string) => req<Project>("POST", `/api/projects/${id}/sync-characters`),

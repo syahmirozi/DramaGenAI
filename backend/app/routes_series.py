@@ -223,3 +223,57 @@ def convert_to_series(pid: str, req: Optional[ConvertRequest] = None):
     if req.plan_more:
         run_series(series.id, "extend", SeriesRunRequest(count=req.plan_more))
     return detail(series)
+
+
+# ---------- export / import (move a series or drama to another PC) ----------
+
+async def _export(kind: str, item_id: str):
+    import asyncio
+    from fastapi.responses import FileResponse
+    from . import config, transfer
+    ensure_idle(item_id)
+    name = transfer.export_name(kind, item_id)
+    dest = config.DATA_DIR / "exports" / name
+    try:
+        await asyncio.to_thread(transfer.export, kind, item_id, dest)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    return FileResponse(dest, media_type="application/zip", filename=name)
+
+
+@router.get("/api/series/{sid}/export")
+async def export_series(sid: str):
+    """The series with every episode, sheets, voices and media as one .zip (render/compare/.trash left out)."""
+    load_series(sid)
+    return await _export("series", sid)
+
+
+@router.get("/api/projects/{pid}/export")
+async def export_project(pid: str):
+    """A standalone drama as one .zip (episodes travel with their series)."""
+    load_project(pid)
+    return await _export("project", pid)
+
+
+@router.post("/api/import")
+async def import_item(file: UploadFile = File(...)):
+    """A .zip from Export: never overwrites; a taken id gets a new one (and '(imported copy)')."""
+    import asyncio
+    import uuid
+    from . import config, transfer
+    if not (file.filename or "").lower().endswith(".zip"):
+        raise HTTPException(400, "choose a DramaGenAI export (.zip)")
+    tmp = config.DATA_DIR / "imports" / f"{uuid.uuid4().hex[:8]}.zip"
+    tmp.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with open(tmp, "wb") as out:
+            while chunk := await file.read(1 << 20):
+                out.write(chunk)
+        try:
+            return await asyncio.to_thread(transfer.import_zip, tmp)
+        except (ValueError, KeyError) as exc:
+            raise HTTPException(400, str(exc))
+        except Exception as exc:  # a broken zip: say so instead of a 500
+            raise HTTPException(400, f"couldn't read the export: {type(exc).__name__}: {exc}"[:300])
+    finally:
+        tmp.unlink(missing_ok=True)

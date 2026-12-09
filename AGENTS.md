@@ -87,6 +87,7 @@ backend/app/
   openai_client.py   same interface over Chat Completions (structured output, images for vision); also inference servers
   provision.py       startup check + installs (resumable HF downloads, nodes, uv venv, Ollama pulls); CLI: python -m app.provision [group…]
   models_manifest.py every installable group (data only; scripts/download_models.py reads it too)
+  transfer.py        export a series (+ episodes) / standalone drama as a .zip, import it (never overwrites: a taken id gets a new one)
   home.py            data folder choice (pointer file), copies settings on switch, never moves projects
   audio_engine.py    client for engines/audio_server.py (:8190, Kokoro + Qwen3-TTS, same API as vLLM-Omni speech)
   claude_client.py   same interface over the Claude Code CLI (`claude -p`, stream-json in/out, --json-schema, no tools/settings/session)
